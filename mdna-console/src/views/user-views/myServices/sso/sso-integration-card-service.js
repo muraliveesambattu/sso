@@ -4,7 +4,6 @@ import { InfoCircleOutlined } from '@ant-design/icons';
 import { useSsoForm } from '../../../../hooks/useSsoForm';
 import { readFileAsBase64, useTestConnection } from '../../../../hooks/useTestConnection';
 import { useJitMappings } from '../../../../hooks/useJitMappings';
-import { useEntraClaims } from '../../../../hooks/useEntraClaims';
 import { activateSso, deleteSsoConfig, getSsoConfig, saveConfigApi, saveSsoConfig, activateDeactivateSSO } from '../../../../services/ssoApi';
 import { AUTH_METHOD_MAP } from '../../../../constants/SsoConstants';
 import IdpProtocolSelector from './components/IdpProtocolSelector';
@@ -64,7 +63,10 @@ const mapApiToSavedConfig = (d) => ({
   jitMappings: (d.jit_mappings || []).map(m => ({
     zdna_role: m.role_name || m.role_id, mapping_source: m.mapping_source, mapping_value: m.mapping_value,
   })),
-  savedAt: new Date(),
+  savedAt:
+    d.saml_config?.updated_at ||
+    d.oidc_config?.updated_at ||
+    d.integration?.updated_at,
   sign_authn_request: d.saml_config?.sign_authn_request,
   hasCert:
     d.integration?.protocol === 'saml'
@@ -196,25 +198,11 @@ const SsoIntegrationPage = () => {
   const ownerTenantIdFromUser = getTenantId(currentUser);
   const ownerTenantId = ownerTenantIdFromUser || savedConfig?.ownerTenantId;
 
-  // Claims of the Entra app being configured, loaded in the background once
-  // Test Connection has passed — the mapping rows are checked against them.
-  const watchedTenantId = Form.useWatch('tenant_id', form);
-  const watchedClientId = Form.useWatch('client_id', form);
-  const watchedSsoUrl = Form.useWatch('sso_url', form);
-  const { catalog: entraClaims } = useEntraClaims({
-    enabled: jitEnabled && testPassed,
-    companyId: ownerTenantId,
-    protocol,
-    tenantId: watchedTenantId?.trim(),
-    clientId: watchedClientId?.trim(),
-    ssoUrl: watchedSsoUrl?.trim(),
-  });
-
   const {
     jitMappings, updateMapping, addMapping,
     removeMapping, resetMappings, isJitValid,
     mappingErrors: allMappingErrors,
-  } = useJitMappings(undefined, { entraClaims });
+  } = useJitMappings();
 
   const handleCancel = () => {
     form.resetFields();
@@ -625,4 +613,4 @@ const SsoIntegrationPage = () => {
 };
 
 export default SsoIntegrationPage;
-
+ 
