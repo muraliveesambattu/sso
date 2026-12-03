@@ -5,7 +5,9 @@ import {
   SAML_ENTITY_ID,
   REDIRECT_URI,
 } from '../constants/SsoConstants';
-import { testConnectionApi, testConnectionCallbackApi,testSamlResultApi } from '../services/ssoApi';
+import {
+  testConnectionApi, testConnectionCallbackApi, testSamlResultApi,
+} from '../services/ssoApi';
 import { getTenantId } from 'auth/FirebaseAuth';
 import { AuthContext } from 'auth/AuthProvider';
 
@@ -77,6 +79,8 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
     'tc_oidc_state',
     'tc_flow_type',
     'oidc_company_id',
+    'tc_oidc_tenant_id',
+    'tc_domain_name',
   ];
 
   /**
@@ -205,7 +209,9 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
         sso_url: values.sso_url?.trim(),
         certificate: samlCertificate,
         use_existing_cert: fileValues.saml_cert === '__existing__',
-        tenant_id: extractSamlTenantId(values.sso_url),
+        tenant_id: values.sso_url?.trim()
+          ? extractSamlTenantId(values.sso_url.trim())
+          : undefined,
         app_id: values.app_id?.trim(),
         client_secret: values.client_secret?.trim(),
         sign_authn_request: !!values.sign_auth,
@@ -477,8 +483,11 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
         /*
          * Check whether redirect page reported an Entra error.
          */
+
+
         const storedResult =
           localStorage.getItem('tc_result');
+
 
         if (storedResult) {
           let parsedResult;
@@ -487,19 +496,21 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
             parsedResult = JSON.parse(storedResult);
           } catch {
             parsedResult = {
+              type: 'TEST_CONNECTION_FAILED',
               message: storedResult,
             };
           }
 
           finish({
-            success: false,
-            message:
-              parsedResult?.message ||
-              'Microsoft Entra authentication failed.',
+            success:
+              parsedResult?.type ===
+              'TEST_CONNECTION_SUCCESS',
+            message: parsedResult?.message,
           });
 
           return;
         }
+
 
         /*
          * Check whether the callback page stored code and state.
@@ -538,7 +549,7 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
             finish({
               success: false,
               message:
-                isExistingTest ? 'Reactivation was cancelled. Please try again.': 'Test Connection was cancelled. Please try again.',
+                isExistingTest ? 'Reactivation was cancelled. Please try again.' : 'Test Connection was cancelled. Please try again.',
             });
           }
         } catch (error) {
@@ -610,8 +621,16 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
         }
 
         try {
-          return JSON.parse(storedResult)?.message
-            || 'Microsoft Entra authentication failed.';
+          const parsed = JSON.parse(storedResult);
+
+          if (parsed?.type === 'TEST_CONNECTION_FAILED') {
+            return (
+              parsed?.message ||
+              'Microsoft Entra authentication failed.'
+            );
+          }
+
+          return null;
         } catch {
           return storedResult;
         }
@@ -841,6 +860,27 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
           'test_connection',
         );
 
+        /*
+         * Only a new-config test has these form values. During activation
+         * the saved-config card has no mounted form, so form.getFieldsValue()
+         * is empty; reading values.sso_url / values.entra_domain here would
+         * throw ("Invalid SAML SSO URL."). The backend already has the saved
+         * tenant and domain for activation.
+         */
+        if (!isExistingTest) {
+          localStorage.setItem(
+            'tc_oidc_tenant_id',
+            extractSamlTenantId(values.sso_url)
+          );
+
+          localStorage.setItem(
+            'tc_domain_name',
+            values.entra_domain
+              .trim()
+              .toLowerCase()
+          );
+        }
+
         const samlPopup =
           openOidcPopup(samlRedirectUrl);
 
@@ -958,6 +998,17 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
           : 'test_connection',
       });
 
+      localStorage.setItem(
+        'tc_oidc_tenant_id',
+        values.tenant_id.trim(),
+      );
+
+      localStorage.setItem(
+        'tc_domain_name',
+        values.entra_domain
+          .trim()
+          .toLowerCase(),
+      );
       const popup =
         openOidcPopup(authorizeUrl);
 
