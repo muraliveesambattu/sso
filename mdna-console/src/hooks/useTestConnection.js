@@ -742,6 +742,7 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
    */
   const handleTestConnection = async (
     isExistingTest = false,
+    existingConfig = null,
   ) => {
     console.log('[SSO] Starting validation', {
       companyId: tenantId,
@@ -861,23 +862,32 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
         );
 
         /*
-         * Only a new-config test has these form values. During activation
-         * the saved-config card has no mounted form, so form.getFieldsValue()
-         * is empty; reading values.sso_url / values.entra_domain here would
-         * throw ("Invalid SAML SSO URL."). The backend already has the saved
-         * tenant and domain for activation.
+         * The callback popup needs the tenant and configured domain to run
+         * the domain-consent check. A new-config test reads them from the
+         * form; activation has no mounted form (form.getFieldsValue() is
+         * empty), so they come from the saved config passed by the caller.
          */
-        if (!isExistingTest) {
+        const samlTenantId = isExistingTest
+          ? existingConfig?.tenant_id
+          : (values.sso_url?.trim()
+            ? extractSamlTenantId(values.sso_url.trim())
+            : undefined);
+
+        const samlDomain = isExistingTest
+          ? existingConfig?.domain
+          : values.entra_domain;
+
+        if (samlTenantId) {
           localStorage.setItem(
             'tc_oidc_tenant_id',
-            extractSamlTenantId(values.sso_url)
+            String(samlTenantId).trim(),
           );
+        }
 
+        if (samlDomain) {
           localStorage.setItem(
             'tc_domain_name',
-            values.entra_domain
-              .trim()
-              .toLowerCase()
+            String(samlDomain).trim().toLowerCase(),
           );
         }
 
@@ -999,23 +1009,30 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
       });
 
       /*
-       * Only a new-config test has these form values. During activation the
-       * saved-config card has no mounted form, so form.getFieldsValue() is
-       * empty; reading values.tenant_id / values.entra_domain here would throw
-       * ("Cannot read properties of undefined (reading 'trim')"). The backend
-       * already has the saved tenant and domain for activation.
+       * The callback popup needs the tenant and configured domain to run the
+       * domain-consent check. A new-config test reads them from the form;
+       * activation has no mounted form (form.getFieldsValue() is empty), so
+       * they come from the saved config passed by the caller.
        */
-      if (!isExistingTest) {
+      const oidcTenantId = isExistingTest
+        ? existingConfig?.tenant_id
+        : values.tenant_id?.trim();
+
+      const oidcDomain = isExistingTest
+        ? existingConfig?.domain
+        : values.entra_domain;
+
+      if (oidcTenantId) {
         localStorage.setItem(
           'tc_oidc_tenant_id',
-          values.tenant_id.trim(),
+          String(oidcTenantId).trim(),
         );
+      }
 
+      if (oidcDomain) {
         localStorage.setItem(
           'tc_domain_name',
-          values.entra_domain
-            .trim()
-            .toLowerCase(),
+          String(oidcDomain).trim().toLowerCase(),
         );
       }
       const popup =

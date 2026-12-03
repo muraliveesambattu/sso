@@ -417,7 +417,10 @@ const SsoIntegrationPage = () => {
             message.success(`SSO ${status === 'active' ? 'Activated' : 'Deactivated'}`);
             return;
           }
-          handleTestConnection(true)
+          handleTestConnection(true, {
+            tenant_id: savedConfig.tenant_id,
+            domain: savedConfig.entra_domain,
+          })
             .then((data) => {
               if (data?.success) return activateDeactivateSSO(updatedConfig);
               message.error(data?.message);
