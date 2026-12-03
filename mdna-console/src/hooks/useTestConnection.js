@@ -209,9 +209,7 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
         sso_url: values.sso_url?.trim(),
         certificate: samlCertificate,
         use_existing_cert: fileValues.saml_cert === '__existing__',
-        tenant_id: values.sso_url?.trim()
-          ? extractSamlTenantId(values.sso_url.trim())
-          : undefined,
+        tenant_id: extractSamlTenantId(values.sso_url),
         app_id: values.app_id?.trim(),
         client_secret: values.client_secret?.trim(),
         sign_authn_request: !!values.sign_auth,
@@ -861,35 +859,21 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
           'test_connection',
         );
 
-        /*
-         * The callback popup needs the tenant and configured domain to run
-         * the domain-consent check. A new-config test reads them from the
-         * form; activation has no mounted form (form.getFieldsValue() is
-         * empty), so they come from the saved config passed by the caller.
-         */
-        const samlTenantId = isExistingTest
-          ? existingConfig?.tenant_id
-          : (values.sso_url?.trim()
-            ? extractSamlTenantId(values.sso_url.trim())
-            : undefined);
+        localStorage.setItem(
+          'tc_oidc_tenant_id',
+          isExistingTest
+            ? (existingConfig?.tenant_id || '')
+            : extractSamlTenantId(values.sso_url)
+        );
 
-        const samlDomain = isExistingTest
-          ? existingConfig?.domain
-          : values.entra_domain;
-
-        if (samlTenantId) {
-          localStorage.setItem(
-            'tc_oidc_tenant_id',
-            String(samlTenantId).trim(),
-          );
-        }
-
-        if (samlDomain) {
-          localStorage.setItem(
-            'tc_domain_name',
-            String(samlDomain).trim().toLowerCase(),
-          );
-        }
+        localStorage.setItem(
+          'tc_domain_name',
+          (isExistingTest
+            ? (existingConfig?.domain || '')
+            : values.entra_domain)
+            .trim()
+            .toLowerCase()
+        );
 
         const samlPopup =
           openOidcPopup(samlRedirectUrl);
@@ -1008,33 +992,21 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
           : 'test_connection',
       });
 
-      /*
-       * The callback popup needs the tenant and configured domain to run the
-       * domain-consent check. A new-config test reads them from the form;
-       * activation has no mounted form (form.getFieldsValue() is empty), so
-       * they come from the saved config passed by the caller.
-       */
-      const oidcTenantId = isExistingTest
-        ? existingConfig?.tenant_id
-        : values.tenant_id?.trim();
+      localStorage.setItem(
+        'tc_oidc_tenant_id',
+        isExistingTest
+          ? (existingConfig?.tenant_id || '')
+          : values.tenant_id.trim(),
+      );
 
-      const oidcDomain = isExistingTest
-        ? existingConfig?.domain
-        : values.entra_domain;
-
-      if (oidcTenantId) {
-        localStorage.setItem(
-          'tc_oidc_tenant_id',
-          String(oidcTenantId).trim(),
-        );
-      }
-
-      if (oidcDomain) {
-        localStorage.setItem(
-          'tc_domain_name',
-          String(oidcDomain).trim().toLowerCase(),
-        );
-      }
+      localStorage.setItem(
+        'tc_domain_name',
+        (isExistingTest
+          ? (existingConfig?.domain || '')
+          : values.entra_domain)
+          .trim()
+          .toLowerCase(),
+      );
       const popup =
         openOidcPopup(authorizeUrl);
 
