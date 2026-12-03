@@ -45,12 +45,43 @@ function resolveErrorMessage(code, fallback) {
   return ERROR_MESSAGES[code] ?? fallback ?? 'Sign-in failed. Please try again.';
 }
 
+function validateConfiguredDomains(
+  configuredDomainString,
+  tenantDomains = [],
+) {
+  const configuredDomains =
+    configuredDomainString
+      .split(',')
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean);
+
+  const normalizedTenantDomains =
+    new Set(
+      tenantDomains
+        .map((d) => d.toLowerCase())
+        .filter(Boolean),
+    );
+
+  const invalidDomains =
+    configuredDomains.filter(
+      (domain) =>
+        !normalizedTenantDomains.has(domain),
+    );
+
+  return {
+    valid: invalidDomains.length === 0,
+    invalidDomains,
+  };
+}
+
+
+
 function redirectToLogin(history, errorMessage, guardKey) {
   if (guardKey) sessionStorage.removeItem(guardKey);
   history.replace({ pathname: '/auth/login', state: { errorMessage } });
 }
 
-function handlePopupFlow({ code, state, token, error }) {
+async function handlePopupFlow({ code, state, token, error }) {
   if (error) {
     localStorage.removeItem('tc_company_id');
     localStorage.removeItem('tc_session_ref');
@@ -71,13 +102,83 @@ function handlePopupFlow({ code, state, token, error }) {
     globalThis.close();
     return;
   }
+
   if (code && state) {
-    localStorage.setItem('tc_oidc_code', code);
-    localStorage.setItem('tc_oidc_state', state);
-    window.close();
-    return;
+    try {
+      const tenantId =
+        localStorage.getItem(
+          'tc_oidc_tenant_id',
+        );
+
+      const MICROSERVICE_API_URL =
+        process.env.REACT_APP_MICROSERVICE_API_URL;
+
+      const statusResponse = await fetch(
+        `${MICROSERVICE_API_URL}auth/domain-consent-status?tenantId=${tenantId}`,
+      );
+
+      const statusData =
+        await statusResponse.json();
+
+      if (
+        statusData.success &&
+        statusData.data?.consentGranted
+      ) {
+        const validationResult =
+          validateConfiguredDomains(
+            localStorage.getItem('tc_domain_name') || '',
+            statusData.data?.domains || [],
+          );
+
+        if (!validationResult.valid) {
+          localStorage.setItem(
+            'tc_result',
+            JSON.stringify({
+              type: 'TEST_CONNECTION_FAILED',
+              message: 'Please enter a valid Domain.',
+            }),
+          );
+
+          window.close();
+          return;
+        }
+        localStorage.setItem('tc_oidc_code', code);
+        localStorage.setItem('tc_oidc_state', state);
+
+        window.close();
+        return;
+      }
+
+      const consentUrlResponse =
+        await fetch(
+          `${MICROSERVICE_API_URL}auth/domain-consent-url?tenantId=${tenantId}`,
+        );
+
+      const consentUrlData =
+        await consentUrlResponse.json();
+
+      globalThis.location.href =
+        consentUrlData.data.consentUrl;
+
+    } catch (e) {
+      console.error(
+        '[DOMAIN CONSENT CHECK FAILED]',
+        e,
+      );
+
+      localStorage.setItem(
+        'tc_result',
+        JSON.stringify({
+          type: 'TEST_CONNECTION_FAILED',
+          message:
+            e?.message ||
+            'Unable to validate domain consent.',
+        }),
+      );
+
+      window.close();
+    }
   }
-  window.close();
 }
 
 async function handleOidcExchange({
@@ -159,21 +260,251 @@ export default function OIDCCallback() {
       const state = params.get('state');
       const token = params.get('token');
       const error = params.get('error');
+      const adminConsent =
+        params.get('admin_consent');
+
+      const consentTenant =
+        params.get('tenant');
+
       const urlMessage = params.get('message');
       const samlTest = params.get('saml_test') === '1';
 
       // SAML Test Connection popup: the backend already holds the result and
       // the parent tab fetches it, so this page only closes itself.
       if (samlTest) {
-        // Tell the parent tab the sign-in finished; it then fetches the result once.
-        const testSessionRef = localStorage.getItem('tc_session_ref');
-        if (testSessionRef) {
-          localStorage.setItem(`tc_saml_done:${testSessionRef}`, '1');
+
+        // Tell the parent tab the sign-in finished so it stops waiting,
+        // whatever the outcome of the domain-consent check below.
+        const signalSamlDone = () => {
+          const ref = localStorage.getItem('tc_session_ref');
+          if (ref) {
+            localStorage.setItem(`tc_saml_done:${ref}`, '1');
+          }
+        };
+
+        const finishSamlTest = (type, message) => {
+          localStorage.setItem(
+            'tc_result',
+            JSON.stringify({ type, message }),
+          );
+          signalSamlDone();
+          window.close();
+        };
+
+        try {
+          const tenantId =
+            localStorage.getItem('tc_oidc_tenant_id');
+
+          if (!tenantId) {
+            finishSamlTest(
+              'TEST_CONNECTION_FAILED',
+              'Tenant ID is missing. Please re-run the test from the SSO form.',
+            );
+            return;
+          }
+
+          const MICROSERVICE_API_URL =
+            process.env.REACT_APP_MICROSERVICE_API_URL;
+
+          const statusResponse = await fetch(
+            `${MICROSERVICE_API_URL}auth/domain-consent-status?tenantId=${tenantId}`
+          );
+
+          const statusData =
+            await statusResponse.json();
+
+          if (
+            !statusData.success ||
+            !statusData.data?.consentGranted
+          ) {
+
+            const consentUrlResponse =
+              await fetch(
+                `${MICROSERVICE_API_URL}auth/domain-consent-url?tenantId=${tenantId}`
+              );
+
+            const consentUrlData =
+              await consentUrlResponse.json();
+
+            if (
+              !consentUrlData?.success ||
+              !consentUrlData?.data?.consentUrl
+            ) {
+              finishSamlTest(
+                'TEST_CONNECTION_FAILED',
+                consentUrlData?.message ||
+                  'Unable to get the domain consent URL.',
+              );
+              return;
+            }
+
+            globalThis.location.href =
+              consentUrlData.data.consentUrl;
+
+            return;
+          }
+
+          // validate domain here exactly like OIDC
+
+          const validationResult =
+            validateConfiguredDomains(
+              localStorage.getItem('tc_domain_name') || '',
+              statusData.data?.domains || [],
+            );
+
+          if (!validationResult.valid) {
+            finishSamlTest(
+              'TEST_CONNECTION_FAILED',
+              'Please enter a valid Domain.',
+            );
+            return;
+          }
+
+          finishSamlTest(
+            'TEST_CONNECTION_SUCCESS',
+            'Test Connection successful',
+          );
+          return;
+        } catch (e) {
+          console.error('[SAML DOMAIN CONSENT CHECK FAILED]', e);
+          finishSamlTest(
+            'TEST_CONNECTION_FAILED',
+            e?.message || 'Unable to validate domain consent.',
+          );
+          return;
         }
-        sessionStorage.removeItem(guardKey);
-        globalThis.close();
+      }
+      if (adminConsent === 'True') {
+        try {
+          const tenantId =
+            consentTenant ||
+            localStorage.getItem('tc_oidc_tenant_id');
+
+          const MICROSERVICE_API_URL =
+            process.env.REACT_APP_MICROSERVICE_API_URL;
+
+          const statusResponse = await fetch(
+            `${MICROSERVICE_API_URL}auth/domain-consent-status?tenantId=${tenantId}`
+          );
+
+          const statusData =
+            await statusResponse.json();
+          const validationResult =
+            validateConfiguredDomains(
+              localStorage.getItem('tc_domain_name') || '',
+              statusData.data?.domains || [],
+            );
+
+          if (!validationResult.valid) {
+            localStorage.setItem(
+              'tc_result',
+              JSON.stringify({
+                type: 'TEST_CONNECTION_FAILED',
+                message: 'Please enter a valid Domain.',
+              }),
+            );
+
+            const testSessionRef =
+              localStorage.getItem(
+                'tc_session_ref'
+              );
+
+            if (testSessionRef) {
+              localStorage.setItem(
+                `tc_saml_done:${testSessionRef}`,
+                '1'
+              );
+            }
+
+            window.close();
+            return;
+          }
+          localStorage.setItem(
+            'tc_result',
+            JSON.stringify({
+              type:
+                'TEST_CONNECTION_SUCCESS',
+              message:
+                'Test Connection successful',
+            }),
+          );
+
+          const testSessionRef =
+            localStorage.getItem(
+              'tc_session_ref'
+            );
+
+          if (testSessionRef) {
+            localStorage.setItem(
+              `tc_saml_done:${testSessionRef}`,
+              '1'
+            );
+          }
+
+          window.close();
+          return;
+        } catch (e) {
+          console.error(
+            '[DOMAIN VALIDATION FAILED]',
+            e,
+          );
+
+          localStorage.setItem(
+            'tc_result',
+            JSON.stringify({
+              type:
+                'TEST_CONNECTION_FAILED',
+              message:
+                'Unable to validate domain.',
+            }),
+          );
+          const testSessionRef =
+            localStorage.getItem(
+              'tc_session_ref'
+            );
+
+          if (testSessionRef) {
+
+            localStorage.setItem(
+              `tc_saml_done:${testSessionRef}`,
+              '1'
+            );
+
+          }
+          window.close();
+          return;
+        }
+      }
+
+
+      if (
+        adminConsent === 'False' ||
+        error === 'access_denied'
+      ) {
+        localStorage.setItem(
+          'tc_result',
+          JSON.stringify({
+            type:
+              'TEST_CONNECTION_FAILED',
+            message:
+              'Domain consent was cancelled.',
+          }),
+        );
+        const testSessionRef =
+          localStorage.getItem('tc_session_ref');
+
+        if (testSessionRef) {
+          localStorage.setItem(
+            `tc_saml_done:${testSessionRef}`,
+            '1'
+          );
+        }
+
+        window.close();
         return;
       }
+
+
 
       const isPopup = !!localStorage.getItem('tc_session_ref')
         && !localStorage.getItem('oidc_company_id');
