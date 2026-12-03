@@ -998,17 +998,26 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
           : 'test_connection',
       });
 
-      localStorage.setItem(
-        'tc_oidc_tenant_id',
-        values.tenant_id.trim(),
-      );
+      /*
+       * Only a new-config test has these form values. During activation the
+       * saved-config card has no mounted form, so form.getFieldsValue() is
+       * empty; reading values.tenant_id / values.entra_domain here would throw
+       * ("Cannot read properties of undefined (reading 'trim')"). The backend
+       * already has the saved tenant and domain for activation.
+       */
+      if (!isExistingTest) {
+        localStorage.setItem(
+          'tc_oidc_tenant_id',
+          values.tenant_id.trim(),
+        );
 
-      localStorage.setItem(
-        'tc_domain_name',
-        values.entra_domain
-          .trim()
-          .toLowerCase(),
-      );
+        localStorage.setItem(
+          'tc_domain_name',
+          values.entra_domain
+            .trim()
+            .toLowerCase(),
+        );
+      }
       const popup =
         openOidcPopup(authorizeUrl);
 
