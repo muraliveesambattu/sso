@@ -574,11 +574,14 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
   const waitForSamlResult = ({
     popup,
     sessionRef,
+    isExistingTest,
   }) =>
     new Promise((resolve) => {
       const startedAt = Date.now();
       const doneKey = `tc_saml_done:${sessionRef}`;
-      const cancelMessage = 'Test Connection was cancelled. Please try again.';
+      const cancelMessage = isExistingTest
+        ? 'Reactivation was cancelled. Please try again.'
+        : 'Test Connection was cancelled. Please try again.';
 
       let completed = false;
       let requestInProgress = false;
@@ -892,6 +895,7 @@ export const useTestConnection = (form, protocol, fileValues, setIsTestReady) =>
           await waitForSamlResult({
             popup: samlPopup,
             sessionRef: samlSessionRef,
+            isExistingTest,
           });
 
         return updateResult(samlResult);
