@@ -1,6 +1,6 @@
 import PropTypes from 'prop-types';
-import React, { useState } from 'react';
-import { Form, Input, Row, Col, Tooltip, Checkbox } from 'antd';
+import React, { useState, useRef } from 'react';
+import { Form, Input, Row, Col, Tooltip, Checkbox, Button } from 'antd';
 import { CopyOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { validateDomains, validateSsoUrl, validatePemOrDerCertFile, validatePkcs12File } from '../../../../../utils/sso-integration-field-validator';
 import { SAML_ACS_URL, SAML_ENTITY_ID } from '../../../../../constants/SsoConstants';
@@ -37,9 +37,12 @@ const SamlConfigForm = ({
   testLoading,
   testResult,
   onTest,
+  hasExistingCert = false,
 }) => {
   const [copiedAcs, setCopiedAcs]       = useState(false);
   const [copiedEntity, setCopiedEntity] = useState(false);
+  const certInputRef                    = useRef(null);
+  const [certFileName, setCertFileName] = useState('');
 
   return (
     <>
@@ -165,7 +168,7 @@ const SamlConfigForm = ({
       <Form.Item
         label={
           <span id="saml-cert-label" style={fieldLabel}>
-            Entra Signing Certificate (.cer / .cert / .pem)<RequiredMark />
+            Entra Signing Certificate (.cer / .cert / .pem){!hasExistingCert && <RequiredMark />}
             <Tooltip title="Download the Base64 certificate from Entra Enterprise Application → Single sign-on → SAML Signing Certificate → Download (Certificate Base64).">
               <InfoCircleOutlined style={{ color: '#0073E6', fontSize: 13, marginLeft: 6, cursor: 'pointer' }} />
             </Tooltip>
@@ -176,20 +179,49 @@ const SamlConfigForm = ({
         getValueFromEvent={(e) => e?.target?.files?.[0]}
         rules={[{
           validator: async (_, file) => {
-            if (!file) throw new Error('Certificate is required');
+            // In edit mode the saved cert is represented by the '__existing__'
+            // sentinel; keep it unless the user picks a replacement.
+            if (file === '__existing__') return;
+            if (!file) {
+              if (hasExistingCert) return;
+              throw new Error('Certificate is required');
+            }
             await validatePemOrDerCertFile(file);
           }
         }]}
-        style={{ marginBottom: 16 }}
+        style={{ marginBottom: 4 }}
       >
+        {/* Native picker kept in the DOM (hidden) so Form wiring is unchanged;
+            a custom button drives it to avoid the browser's "No file chosen". */}
         <input
+          ref={certInputRef}
           id="saml_cert_file_input"
           type="file"
           accept=".crt,.cert,.pem,.cer"
-          style={{ width: '100%', padding: '4px 0' }}
-          onChange={(e) => onFileChange('saml_cert', e)}
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            setCertFileName(e?.target?.files?.[0]?.name || '');
+            onFileChange('saml_cert', e);
+          }}
         />
       </Form.Item>
+
+      <div style={{ marginBottom: 16 }}>
+        <Button
+          id="saml_cert_choose_btn"
+          size="small"
+          onClick={() => certInputRef.current?.click()}
+        >
+          {hasExistingCert ? 'Replace Certificate' : 'Choose File'}
+        </Button>
+        {certFileName ? (
+          <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{certFileName}</span>
+        ) : hasExistingCert ? (
+          <div style={{ color: '#ff4d4f', fontSize: 12, marginTop: 4 }}>
+            Certificate already configured. Upload a new certificate only if replacement is required.
+          </div>
+        ) : null}
+      </div>
 
       <Form.Item
         name="sign_auth"
@@ -279,6 +311,7 @@ SamlConfigForm.propTypes = {
     status:  PropTypes.string,
     message: PropTypes.string,
   }),
+  hasExistingCert: PropTypes.bool,
 };
 
 export default SamlConfigForm;
