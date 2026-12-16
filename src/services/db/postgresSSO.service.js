@@ -465,6 +465,18 @@ const sanitiseSamlRow = (samlRow, cid) => {
   const saml = samlRow.toJSON();
   saml.has_certificate = !!saml.certificate;
   saml.has_signing_certificate = !!saml.sp_private_key_enc;
+  if (saml.client_secret_enc) {
+    try {
+      saml.client_secret = decrypt(saml.client_secret_enc);
+    } catch (e) {
+      logger.warn('[POSTGRES] Failed to decrypt saml client_secret_enc', {
+        companyIdMasked: maskInput(String(cid)),
+        error: e.message,
+      });
+      saml.client_secret = null;
+    }
+  }
+  delete saml.client_secret_enc;
   delete saml.certificate;
   delete saml.sp_private_key_enc;
   return saml;
