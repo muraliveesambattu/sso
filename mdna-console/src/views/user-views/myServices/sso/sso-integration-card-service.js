@@ -159,8 +159,8 @@ LoadingCard.propTypes = {
 const SsoIntegrationPage = () => {
   const [form] = Form.useForm();
   const [savedConfig, setSavedConfig] = useState(null);
-  const [existingCertNames, setExistingCertNames] = useState({});
   const [originalConfig, setOriginalConfig] = useState(null);
+  const [existingCertNames, setExistingCertNames] = useState({});
   const [jitEnabled, setJitEnabled] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -624,4 +624,3 @@ const SsoIntegrationPage = () => {
 };
 
 export default SsoIntegrationPage;
- 
