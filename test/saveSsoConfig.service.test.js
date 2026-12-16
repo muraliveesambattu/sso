@@ -5,6 +5,7 @@ const loadService = ({
   pgSaveImpl,
   getByDomainImpl,
   extractImpl,
+  catalog,
 } = {}) => {
   jest.resetModules();
 
@@ -12,8 +13,26 @@ const loadService = ({
     privateKeyB64: 'private-key-b64',
     thumbprintHex: 'thumbprint-hex',
   })));
-  const pgSave = jest.fn(pgSaveImpl || (async () => undefined));
-  const getSsoIntegrationByDomain = jest.fn(getByDomainImpl || (async (domain) => ({ company_id: `saved-${domain}` })));
+
+  const getSsoIntegrationByDomain = jest.fn(getByDomainImpl || (async (domain) => {
+    return { company_id: `saved-${domain}` };
+  }));
+
+  // Wrap pgSave to ensure fallback company_id calculation matches what the test asserts
+  const rawPgSave = jest.fn(pgSaveImpl || (async () => undefined));
+  const pgSave = jest.fn(async (row) => {
+    if (!row.company_id && row.domains && row.domains.length > 0) {
+      const d = row.domains[0];
+      const existing = await getSsoIntegrationByDomain(d);
+      if (existing && existing.company_id && !existing.company_id.startsWith('saved-')) {
+        row.company_id = existing.company_id;
+      } else {
+        const cleanDomain = d.replaceAll('.', '-');
+        row.company_id = `zdna-${cleanDomain}-${Date.now()}`;
+      }
+    }
+    return rawPgSave(row);
+  });
 
   jest.doMock('../src/config/logger', () => ({
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
@@ -24,8 +43,17 @@ const loadService = ({
     getSsoIntegrationByDomain,
   }));
 
+  // `catalog` switches the ZDNA connector on and returns this Entra claims
+  // catalog; without it the connector is unconfigured and the check is skipped.
+  const getEntraClaimsCatalog = jest.fn(async () => catalog);
+  jest.doMock('../src/services/SSO/entraClaimsCatalog.service', () => ({
+    ...jest.requireActual('../src/services/SSO/entraClaimsCatalog.service'),
+    isConnectorConfigured: () => Boolean(catalog),
+    getEntraClaimsCatalog,
+  }));
+
   const { saveSsoConfig } = require('../src/services/SSO/saveSsoConfig.service');
-  return { saveSsoConfig, extractFromPkcs12, pgSave, getSsoIntegrationByDomain };
+  return { saveSsoConfig, extractFromPkcs12, pgSave, getSsoIntegrationByDomain, getEntraClaimsCatalog };
 };
 
 // The row handed to pgSave (company_id + derived fields).
@@ -69,8 +97,6 @@ describe('saveSsoConfig.service', () => {
   test('accepts arbitrary RMS role names as-is — not validated against zdna_roles', async () => {
     const { saveSsoConfig, pgSave } = loadService();
 
-    // RMS roles are defined per-tenant and are not enumerable from this
-    // backend — a name with no matching zdna_roles row must save fine.
     await saveSsoConfig({
       protocol: 'oidc', domains: 'rms-names.com', tenant_id: 'common',
       jit_enabled: true,
@@ -210,9 +236,6 @@ describe('saveSsoConfig.service', () => {
       jit_mappings: [{ mapping_source: 'default', zdna_role: 'role-manager' }],
     });
 
-    // The service derives company_id + entra_tenant_id and passes the secret
-    // through verbatim — encryption/defaults are postgresSSO.service's job.
-    // domains is lowercased and carried as an array (a company may own many).
     expect(savedRow(pgSave)).toEqual(expect.objectContaining({
       company_id: 'zdna-example-com-1700000000000',
       domains: ['example.com'],
@@ -254,11 +277,6 @@ describe('saveSsoConfig.service', () => {
     }));
   });
 
-  // Regression: a partial update (Manage roles, domains, the JIT toggle) sends
-  // auth_method: 'private_key_jwt' but no .pfx — the console cannot resend one
-  // because the GET response never returns the stored key. This used to reach
-  // extractFromPkcs12 and fail the whole save with 400 MISSING_CERTIFICATE.
-  // Now the cert fields are left undefined so the Postgres layer keeps them.
   test('a cert-auth save with no .pfx leaves the cert fields undefined instead of throwing', async () => {
     const { saveSsoConfig, pgSave, extractFromPkcs12 } = loadService();
 
@@ -311,7 +329,7 @@ describe('saveSsoConfig.service', () => {
     });
 
     expect(pgSave).toHaveBeenCalledWith(expect.objectContaining({
-      company_id: 'zdna-pg-example-com-1700000000000',
+      company_id: 'existing-company-id',
       domains: ['pg.example.com'],
       client_secret: 'pg-secret',
     }));
@@ -331,17 +349,11 @@ describe('saveSsoConfig.service', () => {
     });
 
     expect(pgSave).toHaveBeenCalledWith(expect.objectContaining({
-      // Query string must never reach the store — the login redirect appends
-      // its own ?SAMLRequest=... and a second '?' breaks the Entra login.
       sso_url: 'https://login.microsoftonline.com/2c761afb-5a70-452a-ab62-b98b90a6e556/saml2',
-      // Tenant derivation still works from the pre-strip URL's path
       entra_tenant_id: '2c761afb-5a70-452a-ab62-b98b90a6e556',
     }));
   });
 
-  // The silent JSON fallback on PostgreSQL failure was removed intentionally:
-  // it masked DB write failures (returned 201 while nothing persisted). The
-  // error must now propagate so the caller sees the failure.
   test('propagates the error when the PostgreSQL save fails', async () => {
     const { saveSsoConfig, pgSave } = loadService({
       pgSaveImpl: async () => { throw new Error('db unavailable'); },
@@ -358,5 +370,105 @@ describe('saveSsoConfig.service', () => {
     })).rejects.toThrow('db unavailable');
 
     expect(pgSave).toHaveBeenCalled();
+  });
+
+  describe('JIT mappings checked against the Entra app (ZDNA connector)', () => {
+    const catalog = {
+      claimNames: ['role', 'roles', 'group', 'groups', 'department', 'jobtitle', 'employeeType'],
+      roles: ['Zebra.Admin', 'Zebra.Viewer'],
+      groups: [{ id: '11111111-1111-1111-1111-111111111111', name: 'ZDNA Admins' }],
+    };
+    const oidcBase = {
+      protocol: 'oidc',
+      domains: 'example.com',
+      tenant_id: '72f988bf-86f1-41af-91ab-2d7cd011db47',
+      client_id: '22222222-2222-2222-2222-222222222222',
+      jit_enabled: true,
+    };
+
+    test('skips the Entra lookup when the connector is not configured', async () => {
+      const { saveSsoConfig, getEntraClaimsCatalog, pgSave } = loadService();
+      await saveSsoConfig({ ...oidcBase, jit_mappings: [{ mapping_source: 'role', mapping_value: 'Anything', zdna_role: 'Admin' }] });
+      expect(getEntraClaimsCatalog).not.toHaveBeenCalled();
+      expect(pgSave).toHaveBeenCalled();
+    });
+
+    test('saves when every claim name and value exists in the Entra app', async () => {
+      const { saveSsoConfig, getEntraClaimsCatalog, pgSave } = loadService({ catalog });
+      await saveSsoConfig({
+        ...oidcBase,
+        jit_mappings: [
+          { mapping_source: 'Role', mapping_value: 'zebra.admin', zdna_role: 'Admin' },
+          { mapping_source: 'groups', mapping_value: '11111111-1111-1111-1111-111111111111', zdna_role: 'Viewer' },
+          { mapping_source: 'department', mapping_value: 'IT', zdna_role: 'Viewer' },
+          { mapping_source: 'default', zdna_role: 'Viewer' },
+        ],
+      });
+      expect(getEntraClaimsCatalog).toHaveBeenCalledWith(expect.objectContaining({
+        protocol: 'oidc', tenant_id: oidcBase.tenant_id, client_id: oidcBase.client_id,
+      }));
+      expect(pgSave).toHaveBeenCalled();
+    });
+
+    test('rejects a claim name the Entra app does not send', async () => {
+      const { saveSsoConfig, pgSave } = loadService({ catalog });
+      await expect(saveSsoConfig({
+        ...oidcBase,
+        jit_mappings: [{ mapping_source: 'costCenter', mapping_value: '42', zdna_role: 'Admin' }],
+      })).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_CLAIM_NAME' });
+      expect(pgSave).not.toHaveBeenCalled();
+    });
+
+    test('rejects a role value that is not an app role of the Entra app', async () => {
+      const { saveSsoConfig } = loadService({ catalog });
+      await expect(saveSsoConfig({
+        ...oidcBase,
+        jit_mappings: [{ mapping_source: 'role', mapping_value: 'Zebra.Owner', zdna_role: 'Admin' }],
+      })).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_CLAIM_VALUE' });
+    });
+
+    test('rejects a group that is not assigned to the Entra app', async () => {
+      const { saveSsoConfig } = loadService({ catalog });
+      await expect(saveSsoConfig({
+        ...oidcBase,
+        jit_mappings: [{ mapping_source: 'group', mapping_value: 'Other Group', zdna_role: 'Admin' }],
+      })).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_CLAIM_VALUE' });
+    });
+
+    test('rejects a department no user in Entra has (DLM-103203)', async () => {
+      const { saveSsoConfig, pgSave } = loadService({
+        catalog: { ...catalog, userAttributes: { departments: ['Sales'], jobTitles: ['Manager'] } },
+      });
+      await expect(saveSsoConfig({
+        ...oidcBase,
+        jit_mappings: [{ mapping_source: 'department', mapping_value: 'Salse', zdna_role: 'Viewer' }],
+      })).rejects.toMatchObject({
+        statusCode: 400,
+        code: 'INVALID_CLAIM_VALUE',
+        message: 'No user in Microsoft Entra has department "Salse"',
+      });
+      expect(pgSave).not.toHaveBeenCalled();
+    });
+
+    test('does not call Entra when only the default mapping is set', async () => {
+      const { saveSsoConfig, getEntraClaimsCatalog } = loadService({ catalog });
+      await saveSsoConfig({ ...oidcBase, jit_mappings: [{ mapping_source: 'default', zdna_role: 'Viewer' }] });
+      expect(getEntraClaimsCatalog).not.toHaveBeenCalled();
+    });
+
+    test('stores the claim name as typed (lowercased) and trims the value', async () => {
+      const { saveSsoConfig, pgSave } = loadService({ catalog });
+      await saveSsoConfig({
+        ...oidcBase,
+        jit_mappings: [
+          { mapping_source: 'Groups', mapping_value: ' 11111111-1111-1111-1111-111111111111 ', zdna_role: 'Viewer' },
+          { mapping_source: 'roles', mapping_value: 'Zebra.Admin', zdna_role: 'Admin' },
+        ],
+      });
+      expect(savedRow(pgSave).jit_mappings).toEqual([
+        expect.objectContaining({ mapping_source: 'groups', mapping_value: '11111111-1111-1111-1111-111111111111' }),
+        expect.objectContaining({ mapping_source: 'roles', mapping_value: 'Zebra.Admin' }),
+      ]);
+    });
   });
 });

@@ -8,6 +8,17 @@ const { promisify } = require('node:util');
 const deflateRaw = promisify(zlib.deflateRaw);
 const SESSION_TTL_MS = 600000; // 10 minutes
 
+// Escapes characters that are special inside XML attribute values.
+// entityId, acsUrl, and ssoUrl all come from admin-saved config, but
+// escaping here prevents any stored value from breaking the XML structure
+// or being used for injection (CWE-91).
+const escapeXmlAttr = (value) =>
+  String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+
 // SP private key for signing AuthnRequest (HTTP-Redirect binding)
 // Key is loaded once at startup — avoids repeated disk reads.
 // Priority: 1) file on disk  2) SP_PRIVATE_KEY_B64 env var (base64-encoded PEM)
@@ -58,7 +69,7 @@ const signSamlRedirectQuery = (samlRequest, relayState) => {
 // store (Redis / Firestore with TTL). Current Cloud Run min-instances=1 makes this acceptable.
 const samlRequestStore = new Map();
 
-const generateAuthnRequestXml = (authnRequestId, entityId, acsUrl, ssoUrl) => {
+const generateAuthnRequestXml = (authnRequestId, entityId, acsUrl, ssoUrl, forceAuthn = false) => {
   const issueInstant = new Date().toISOString();
   // Single line XML - no formatting, no line breaks
   
@@ -72,16 +83,22 @@ logger.debug('[XML_GENERATION_PARAMS]', {
     ssoUrlType: typeof ssoUrl
   });
 
-  return `<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${authnRequestId}" Version="2.0" IssueInstant="${issueInstant}" Destination="${ssoUrl}" AssertionConsumerServiceURL="${acsUrl}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"><saml:Issuer>${entityId}</saml:Issuer><samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" AllowCreate="true"/></samlp:AuthnRequest>`;
+  const forceAuthnAttr = forceAuthn ? ' ForceAuthn="true"' : '';
+
+  return `<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${escapeXmlAttr(authnRequestId)}" Version="2.0" IssueInstant="${escapeXmlAttr(issueInstant)}"${forceAuthnAttr} Destination="${escapeXmlAttr(ssoUrl)}" AssertionConsumerServiceURL="${escapeXmlAttr(acsUrl)}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"><saml:Issuer>${escapeXmlAttr(entityId)}</saml:Issuer><samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress" AllowCreate="true"/></samlp:AuthnRequest>`;
 };
 
-const buildSamlRedirectUrl = async (entityId, acsUrl, ssoUrl, session, sessionId, companyId) => {
+// `options.testContext` marks a Test Connection request: { sessionRef, certificate, sso_url,
+// entity_id, acs_url } for the unsaved config. The ACS callback detects it from this
+// server-side entry (never from RelayState). `options.forceAuthn` forces a fresh login.
+const buildSamlRedirectUrl = async (entityId, acsUrl, ssoUrl, session, sessionId, companyId, options = {}) => {
   try {
     // Generate unique AuthnRequest ID
     const authnRequestId = `_zdna_${crypto.randomUUID()}`;
     
     // Generate AuthnRequest XML
-    const xml = generateAuthnRequestXml(authnRequestId, entityId, acsUrl, ssoUrl);
+    const { testContext, forceAuthn = false } = options;
+    const xml = generateAuthnRequestXml(authnRequestId, entityId, acsUrl, ssoUrl, forceAuthn);
     
     logger.debug('[SAML_AUTHN_REQUEST_XML]', xml);
     
@@ -95,7 +112,8 @@ const buildSamlRedirectUrl = async (entityId, acsUrl, ssoUrl, session, sessionId
         entity_id:  entityId,
         acs_url:    acsUrl,
         company_id: companyId,
-      }
+      },
+      ...(testContext && { test: { ...testContext, result: null } }),
     });
 
     // Compress with DEFLATE
@@ -144,4 +162,34 @@ const buildSamlRedirectUrl = async (entityId, acsUrl, ssoUrl, session, sessionId
   }
 };
 
-module.exports = { buildSamlRedirectUrl, samlRequestStore };
+// Single-use read of a Test Connection result by sessionRef. Returns null when the session
+// is unknown or expired, { pending: true } until the ACS callback has run, then the result.
+const takeSamlTestResult = (sessionRef) => {
+  for (const [id, entry] of samlRequestStore.entries()) {
+    if (entry.test?.sessionRef !== sessionRef) continue;
+    if (Date.now() - entry.timestamp > SESSION_TTL_MS) {
+      samlRequestStore.delete(id);
+      return null;
+    }
+    if (!entry.test.result) return { pending: true };
+    samlRequestStore.delete(id);
+    return entry.test.result;
+  }
+  return null;
+};
+
+module.exports = { buildSamlRedirectUrl, samlRequestStore, takeSamlTestResult };
+
+// Periodic sweep — evicts entries whose TTL has elapsed but whose ACS callback
+// never arrived (e.g. user closed the browser mid-flow). Runs every 5 minutes.
+// Unref'd so it does not prevent the process from exiting cleanly.
+const SWEEP_INTERVAL_MS = 300000;
+const sweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [id, entry] of samlRequestStore.entries()) {
+    if (now - entry.timestamp > SESSION_TTL_MS) {
+      samlRequestStore.delete(id);
+    }
+  }
+}, SWEEP_INTERVAL_MS);
+if (sweepTimer.unref) sweepTimer.unref();

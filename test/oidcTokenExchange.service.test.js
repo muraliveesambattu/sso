@@ -24,6 +24,7 @@ jest.mock('../src/utils/oidc/tokenExchange.util', () => ({
 
 jest.mock('../src/utils/oidc/GraphApi.utils', () => ({
   fetchUserGroupsFromGraph: jest.fn(),
+  fetchUserProfileFromGraph: jest.fn(),
 }));
 
 jest.mock('../src/services/SSO/userResolution.service', () => ({
@@ -50,7 +51,7 @@ const { getSsoIntegrationByCompanyId, getOidcConfig } = require('../src/services
 const { verifyJwtSignature } = require('../src/utils/oidc/jwkValidation.util');
 const { validateTokenClaims, validateUserClaims } = require('../src/utils/oidc/tokenValidation.util');
 const { exchangeCodeForTokens, decodeJwt, generateJwtAssertion } = require('../src/utils/oidc/tokenExchange.util');
-const { fetchUserGroupsFromGraph } = require('../src/utils/oidc/GraphApi.utils');
+const { fetchUserGroupsFromGraph, fetchUserProfileFromGraph } = require('../src/utils/oidc/GraphApi.utils');
 const { resolveUser } = require('../src/services/SSO/userResolution.service');
 const { resolvePermissions } = require('../src/services/SSO/permissionResolver.service');
 const { generateCustomToken } = require('../src/utils/firebase/firebaseAdmin.util');
@@ -163,7 +164,7 @@ describe('oidcTokenExchange.service', () => {
       roles: [{ role_name: 'Admin' }],
       permissions: [],
       companyId: 'company-1',
-      friendlyId: null,     // mocked getTenantFriendlyId resolves null
+      friendlyId: null,
       displayName: 'User One',
     });
     expect(tokens.access_token).toBeNull();
@@ -213,7 +214,7 @@ describe('oidcTokenExchange.service', () => {
     decodeJwt.mockReturnValue({
       header: { alg: 'RS256' },
       payload: {
-        tid: 'another-tenant',
+        tid: 'common',
         email: 'user@example.com',
         _claim_names: { groups: 'src1' },
       },
@@ -250,7 +251,7 @@ describe('oidcTokenExchange.service', () => {
     decodeJwt.mockReturnValue({
       header: { alg: 'RS256' },
       payload: {
-        tid: '9188040d-6c67-4c5b-b112-36a304b66dad',
+        tid: 'consumers',
         preferred_username: 'consumer@example.com',
       },
     });
@@ -350,5 +351,205 @@ describe('oidcTokenExchange.service', () => {
       statusCode: 500,
       code: 'TOKEN_EXCHANGE_FAILED',
     });
+  });
+
+  test('exchanges code with PKCE flow (client_auth_method none) and valid code_verifier', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({
+      company_id: 'company-pkce',
+      protocol: 'oidc',
+      entra_tenant_id: 'tenant-pkce',
+    });
+    getOidcConfig.mockResolvedValue({
+      client_id: 'client-pkce',
+      client_auth_method: 'none',
+      redirect_uri: 'http://localhost:3000/auth/oidc/callback',
+    });
+    exchangeCodeForTokens.mockResolvedValue({
+      token_type: 'Bearer',
+      access_token: 'access-token',
+      id_token: 'id-token',
+    });
+    decodeJwt.mockReturnValue({
+      header: { alg: 'RS256' },
+      payload: { tid: 'tenant-pkce', email: 'pkce@example.com' },
+    });
+
+    const result = await oidcTokenExchangeService('code-pkce', 'company-pkce', 'verifier-123', 'nonce-pkce', '1.2.3.4');
+
+    expect(exchangeCodeForTokens).toHaveBeenCalledWith(
+      'code-pkce',
+      'client-pkce',
+      'none',
+      'verifier-123',
+      'http://localhost:3000/auth/oidc/callback',
+      'https://token.example.test/tenant-pkce'
+    );
+    expect(result.session.authMethod).toBe('none');
+  });
+
+  test('fetches profile data from Microsoft Graph when jit_status is enabled', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({
+      company_id: 'company-jit',
+      protocol: 'oidc',
+      entra_tenant_id: 'tenant-jit',
+      jit_status: true,
+    });
+    getOidcConfig.mockResolvedValue({
+      client_id: 'client-jit',
+      client_auth_method: 'client_secret',
+      client_secret: 'env:OIDC_CLIENT_SECRET_ZDNA',
+      redirect_uri: 'env:OIDC_REDIRECT_URI',
+    });
+    exchangeCodeForTokens.mockResolvedValue({
+      token_type: 'Bearer',
+      access_token: 'jit-access-token',
+      id_token: 'id-token',
+    });
+    decodeJwt.mockReturnValue({
+      header: { alg: 'RS256' },
+      payload: { tid: 'tenant-jit', email: 'jit@example.com' },
+    });
+    fetchUserProfileFromGraph.mockResolvedValue({
+      department: 'Engineering',
+      jobTitle: 'Developer',
+    });
+
+    await oidcTokenExchangeService('code-jit', 'company-jit', null, 'nonce-jit', '1.2.3.4');
+
+    expect(fetchUserProfileFromGraph).toHaveBeenCalledWith('jit-access-token');
+    expect(resolveUser).toHaveBeenCalledWith('company-jit', expect.objectContaining({
+      department: 'Engineering',
+      jobTitle: 'Developer',
+    }), 'oidc');
+  });
+
+  test('does not fail token exchange if Microsoft Graph profile fetch throws an error', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({
+      company_id: 'company-jit-fail',
+      protocol: 'oidc',
+      entra_tenant_id: 'tenant-jit-fail',
+      jit_status: true,
+    });
+    getOidcConfig.mockResolvedValue({
+      client_id: 'client-jit-fail',
+      client_auth_method: 'client_secret',
+      client_secret: 'env:OIDC_CLIENT_SECRET_ZDNA',
+      redirect_uri: 'env:OIDC_REDIRECT_URI',
+    });
+    exchangeCodeForTokens.mockResolvedValue({
+      token_type: 'Bearer',
+      access_token: 'jit-fail-token',
+      id_token: 'id-token',
+    });
+    decodeJwt.mockReturnValue({
+      header: { alg: 'RS256' },
+      payload: { tid: 'tenant-jit-fail', email: 'jit-fail@example.com' },
+    });
+    fetchUserProfileFromGraph.mockRejectedValue(new Error('Graph Api Timeout'));
+
+    const result = await oidcTokenExchangeService('code-jit-fail', 'company-jit-fail', null, 'nonce-jit-fail', '1.2.3.4');
+
+    expect(result.customToken).toBe('firebase-custom-token');
+    expect(resolveUser).toHaveBeenCalledWith('company-jit-fail', expect.objectContaining({
+      department: null,
+      jobTitle: null,
+    }), 'oidc');
+  });
+
+  test('throws internal server error if resolved user contains no user_id or UUID', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({
+      company_id: 'company-no-uid',
+      protocol: 'oidc',
+      entra_tenant_id: 'tenant-no-uid',
+    });
+    getOidcConfig.mockResolvedValue({
+      client_id: 'client-no-uid',
+      client_auth_method: 'client_secret',
+      client_secret: 'env:OIDC_CLIENT_SECRET_ZDNA',
+      redirect_uri: 'env:OIDC_REDIRECT_URI',
+    });
+    exchangeCodeForTokens.mockResolvedValue({
+      token_type: 'Bearer',
+      access_token: 'token',
+      id_token: 'id-token',
+    });
+    decodeJwt.mockReturnValue({
+      header: { alg: 'RS256' },
+      payload: { tid: 'tenant-no-uid', email: 'no-uid@example.com' },
+    });
+    resolveUser.mockResolvedValue({
+      user: { email: 'no-uid@example.com' }, // missing both user_id and UUID
+      roles: [],
+      action: 'created',
+    });
+
+    await expect(oidcTokenExchangeService('code-no-uid', 'company-no-uid', null, 'nonce-no-uid', '1.2.3.4')).rejects.toMatchObject({
+      statusCode: 500,
+    });
+  });
+
+  test('supports user resolution falling back to UUID mapping', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({
+      company_id: 'company-uuid',
+      protocol: 'oidc',
+      entra_tenant_id: 'tenant-uuid',
+    });
+    getOidcConfig.mockResolvedValue({
+      client_id: 'client-uuid',
+      client_auth_method: 'client_secret',
+      client_secret: 'env:OIDC_CLIENT_SECRET_ZDNA',
+      redirect_uri: 'env:OIDC_REDIRECT_URI',
+    });
+    exchangeCodeForTokens.mockResolvedValue({
+      token_type: 'Bearer',
+      access_token: 'token',
+      id_token: 'id-token',
+    });
+    decodeJwt.mockReturnValue({
+      header: { alg: 'RS256' },
+      payload: { tid: 'tenant-uuid', email: 'uuid@example.com' },
+    });
+    resolveUser.mockResolvedValue({
+      user: { UUID: 'fallback-uuid-999', email: 'uuid@example.com' },
+      roles: [],
+      action: 'created',
+    });
+
+    const result = await oidcTokenExchangeService('code-uuid', 'company-uuid', null, 'nonce-uuid', '1.2.3.4');
+    expect(result.user.UUID).toBe('fallback-uuid-999');
+  });
+
+  test('resolves client_auth_method secret with exact env resolution fallback', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({
+      company_id: 'company-secret-fallback',
+      protocol: 'oidc',
+      entra_tenant_id: 'tenant-secret',
+    });
+    getOidcConfig.mockResolvedValue({
+      client_id: 'client-secret',
+      client_auth_method: 'secret',
+      client_secret: 'plain-client-secret-string',
+      redirect_uri: 'env:OIDC_REDIRECT_URI',
+    });
+    exchangeCodeForTokens.mockResolvedValue({
+      token_type: 'Bearer',
+      access_token: 'token',
+      id_token: 'id-token',
+    });
+    decodeJwt.mockReturnValue({
+      header: { alg: 'RS256' },
+      payload: { tid: 'tenant-secret', email: 'secret@example.com' },
+    });
+
+    await oidcTokenExchangeService('code-secret', 'company-secret-fallback', null, 'nonce-secret', '1.2.3.4');
+
+    expect(exchangeCodeForTokens).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      'secret',
+      'plain-client-secret-string',
+      expect.any(String),
+      expect.any(String)
+    );
   });
 });

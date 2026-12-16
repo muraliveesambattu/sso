@@ -203,4 +203,108 @@ describe('ssoUsers.controller', () => {
       expect(res2.status).toHaveBeenCalledWith(404);
     });
   });
+
+  test('handleGetMe uses fallback properties on record payload mapping', async () => {
+    findUserById.mockResolvedValue({
+      id: 'fallback-id', company_id: 'company-1', email: 'fallback@b.com',
+    });
+    resolvePermissions.mockResolvedValue({
+      permissions: ['fallback:perm'], source: 'fallback_source',
+    });
+    const req = mockReq({ user: { uid: 'fallback-id' } });
+    const res = mockRes();
+
+    await handleGetMe(req, res, jest.fn());
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const payload = res.json.mock.calls[0][0];
+    expect(payload.data.user).toEqual({
+      user_id: 'fallback-id',
+      company_id: 'company-1',
+      email: 'fallback@b.com',
+      display_name: null,
+      last_login: null,
+    });
+  });
+
+  test('handleCreateUser handles explicit validation on company_id and email requirement', async () => {
+    const next1 = jest.fn();
+    await handleCreateUser(mockReq({ body: { email: 'test@b.com' } }), mockRes(), next1);
+    expect(next1).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 400, code: 'MISSING_REQUIRED_FIELDS' }));
+
+    const next2 = jest.fn();
+    await handleCreateUser(mockReq({ body: { company_id: 'company-1' } }), mockRes(), next2);
+    expect(next2).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 400, code: 'MISSING_REQUIRED_FIELDS' }));
+  });
+
+  test('handleCreateUser supports passing an explicit custom oid parameter', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1' });
+    findUserByEmail.mockResolvedValue(null);
+    createUser.mockImplementation(async (u) => u);
+    const res = mockRes();
+    const body = {
+      company_id: 'company-1',
+      email: 'custom@b.com',
+      roles: ['role-user'],
+      oid: 'explicit-oid-999',
+    };
+
+    await handleCreateUser(mockReq({ body }), res, jest.fn());
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(createUser).toHaveBeenCalledWith(expect.objectContaining({
+      oid: 'explicit-oid-999',
+    }));
+  });
+
+  test('handleUpdateUser fails with 400 when updates parameters are missing', async () => {
+    findUserById.mockResolvedValue({ user_id: 'user-1', company_id: 'company-1', roles: ['role-user'] });
+    const next = jest.fn();
+
+    await handleUpdateUser(mockReq({ params: { user_id: 'user-1' }, body: {} }), mockRes(), next);
+
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 400, code: 'MISSING_REQUIRED_FIELDS' }));
+  });
+
+  test('handleUpdateUser supports updating only the user display_name attribute', async () => {
+    findUserById.mockResolvedValue({ user_id: 'user-1', company_id: 'company-1', roles: ['role-user'] });
+    const res = mockRes();
+
+    await handleUpdateUser(mockReq({ params: { user_id: 'user-1' }, body: { display_name: 'Updated Name' } }), res, jest.fn());
+
+    expect(updateUser).toHaveBeenCalledWith('user-1', { display_name: 'Updated Name' });
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('handleUpdateUser uses record.id fallback for db update queries on missing user_id property', async () => {
+    findUserById.mockResolvedValue({ id: 'fallback-record-id', company_id: 'company-1', roles: ['role-user'] });
+    const res = mockRes();
+
+    await handleUpdateUser(mockReq({ params: { user_id: 'fallback-record-id' }, body: { display_name: 'New Name' } }), res, jest.fn());
+
+    expect(updateUser).toHaveBeenCalledWith('fallback-record-id', { display_name: 'New Name' });
+  });
+
+  test('handleDeleteUser uses record.id fallback for db delete queries on missing user_id property', async () => {
+    findUserById.mockResolvedValue({ id: 'fallback-record-id', company_id: 'company-1' });
+    const res = mockRes();
+
+    await handleDeleteUser(mockReq({ params: { user_id: 'fallback-record-id' } }), res, jest.fn());
+
+    expect(deleteUser).toHaveBeenCalledWith('fallback-record-id');
+  });
+
+  test('validateRoleIds verification throws when roles is not an array', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1' });
+    const next = jest.fn();
+    const body = {
+      company_id: 'company-1',
+      email: 'user@b.com',
+      roles: 'string-role',
+    };
+
+    await handleCreateUser(mockReq({ body }), mockRes(), next);
+
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 400, code: 'MISSING_ROLES' }));
+  });
 });

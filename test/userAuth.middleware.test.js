@@ -14,7 +14,7 @@ jest.mock('../src/services/SSO/permissionResolver.service', () => ({
   resolvePermissions: jest.fn(async () => ({ permissions: [], source: 'none' })),
 }));
 
-const { requireAdminKeyOrPermission, requireUser, hasPermission } = require('../src/middlewares/userAuth.middleware');
+const { requireAdminKeyOrPermission, requireUser, hasPermission, toPermissionArray } = require('../src/middlewares/userAuth.middleware');
 
 // Console role matrix — 'feature:level' strings; "No Access" = feature omitted
 const EDITABLE_FEATURES = [
@@ -208,6 +208,105 @@ describe('userAuth.middleware', () => {
     test('feature absent from the array (No Access) satisfies nothing', () => {
       expect(hasPermission(MANAGER_PERMISSIONS, 'my_services:view')).toBe(false);
       expect(hasPermission(MANAGER_PERMISSIONS, 'users:editable')).toBe(false);
+    });
+  });
+
+  describe('toPermissionArray', () => {
+    test('returns array unchanged if it is already an array', () => {
+      const arr = ['a', 'b'];
+      expect(toPermissionArray(arr)).toBe(arr);
+    });
+
+    test('parses a valid JSON string representing an array', () => {
+      expect(toPermissionArray('["perm1", "perm2"]')).toEqual(['perm1', 'perm2']);
+    });
+
+    test('returns empty array if JSON string is valid but not an array', () => {
+      expect(toPermissionArray('{"key": "value"}')).toEqual([]);
+    });
+
+    test('returns empty array if JSON string is malformed', () => {
+      expect(toPermissionArray('invalid-json')).toEqual([]);
+    });
+
+    test('returns empty array if input is not a string or array', () => {
+      expect(toPermissionArray(123)).toEqual([]);
+      expect(toPermissionArray(null)).toEqual([]);
+    });
+  });
+
+  describe('authenticateBearer additional branches', () => {
+    test('401 MISSING_ID_TOKEN when scheme is not Bearer', async () => {
+      const req = mockReq({ headers: { authorization: 'Basic token' } });
+      const next = jest.fn();
+
+      await requireUser(req, mockRes(), next);
+
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 401, code: 'MISSING_ID_TOKEN' }));
+    });
+
+    test('throws original error if Firebase verification fails with AUTH_NOT_CONFIGURED', async () => {
+      const err = new Error('Firebase Auth not setup');
+      err.code = 'AUTH_NOT_CONFIGURED';
+      verifyIdToken.mockRejectedValueOnce(err);
+      const req = mockReq({ headers: { authorization: 'Bearer some-token' } });
+      const next = jest.fn();
+
+      await requireUser(req, mockRes(), next);
+
+      expect(next).toHaveBeenCalledWith(err);
+    });
+  });
+
+  describe('loadUserAccess fallback branches', () => {
+    test('maps roles and falls back to empty roles array if undefined', async () => {
+      verifyIdToken.mockResolvedValue({ uid: 'user-no-roles', email: 'no-roles@b.com' });
+      findUserById.mockResolvedValueOnce({
+        user_id: 'user-no-roles',
+        email: 'no-roles@b.com',
+        company_id: 'company-fallback',
+        roles: null,
+      });
+      resolvePermissions.mockResolvedValueOnce({ permissions: ['some:permission'] });
+
+      const req = mockReq({
+        headers: { authorization: 'Bearer good-token' },
+        body: { company_id: 'company-fallback' },
+      });
+      const next = jest.fn();
+
+      await requireAdminKeyOrPermission('some:permission')(req, mockRes(), next);
+
+      expect(next).toHaveBeenCalledWith();
+      expect(req.user).toEqual({
+        uid: 'user-no-roles',
+        email: 'no-roles@b.com',
+        companyId: 'company-fallback',
+        roles: [],
+        permissions: ['some:permission'],
+      });
+    });
+
+    test('prefers identity properties during user load access over Postgres user record null fields', async () => {
+      verifyIdToken.mockResolvedValue({ uid: 'user-mixed', email: 'identity@b.com', companyId: 'identity-company' });
+      findUserById.mockResolvedValueOnce({
+        user_id: 'user-mixed',
+        email: null,
+        company_id: null,
+        roles: ['role-1'],
+      });
+      resolvePermissions.mockResolvedValueOnce({ permissions: ['mixed:permission'] });
+
+      const req = mockReq({
+        headers: { authorization: 'Bearer good-token' },
+      });
+      const next = jest.fn();
+
+      await requireAdminKeyOrPermission('mixed:permission')(req, mockRes(), next);
+
+      expect(next).toHaveBeenCalledWith();
+      expect(req.user.email).toBe('identity@b.com');
+      expect(req.user.companyId).toBe('identity-company');
     });
   });
 });

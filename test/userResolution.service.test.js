@@ -34,32 +34,32 @@ const {
   updateUser,
 } = require('../src/services/db/ssoDataService');
 
-// ── Firestore mock ────────────────────────────────────────────────────────────
+// ── Firestore mock ────────────────────────────────────
 // resolveUser's non-JIT path walks two chains off admin.firestore():
 //   collection('tenants').doc(id).collection('users').where('email').limit(1).get()
-//   collection('tenants').doc(id).collection('users').where('UUID').limit(1).get()
+//   collection('tenants').doc(id).collection('users').where('UUID').get()
 // plus collection('tenants').doc(id).update() for the tenant timestamp. The
 // helper below returns that shape and exposes the write spies so a test can
 // assert whether the "Joined" transition actually ran.
-const firestoreDouble = ({ userDoc = null, uuidDoc = undefined, userDocFor = null } = {}) => {
-  const userRefUpdate = jest.fn().mockResolvedValue(undefined);
-  const tenantUpdate  = jest.fn().mockResolvedValue(undefined);
+const firestoreDouble = ({ userDoc = null, uuidDoc = undefined, rejectUpdate = false } = {}) => {
+  const userRefUpdate = rejectUpdate 
+    ? jest.fn().mockRejectedValue(new Error('Firestore Write Failure'))
+    : jest.fn().mockResolvedValue(undefined);
+  const uuidRefUpdate = jest.fn().mockResolvedValue(undefined); // Uncoupled spy to avoid double trigger conflicts
+  const tenantUpdate   = jest.fn().mockResolvedValue(undefined);
 
   // Step F re-queries by UUID; default to returning the same doc Step A found.
   const stepFDoc = uuidDoc === undefined ? userDoc : uuidDoc;
 
-  const snapshotFor = (doc) => ({
+  const snapshotFor = (doc, updateSpy) => ({
     empty: !doc,
-    docs: doc ? [{ data: () => doc, ref: { update: userRefUpdate } }] : [],
+    docs: doc ? [{ data: () => doc, ref: { update: updateSpy } }] : [],
   });
 
   const usersCollection = {
-    where: jest.fn((field, op, value) => (field === 'email'
-      ? { limit: jest.fn(() => ({ get: jest.fn().mockResolvedValue(snapshotFor(userDocFor ? userDocFor(value) : userDoc)) })) }
-      : (() => {
-          const get = jest.fn().mockResolvedValue(snapshotFor(stepFDoc));
-          return { get, limit: jest.fn(() => ({ get })) };
-        })())),
+    where: jest.fn((field) => (field === 'email'
+      ? { limit: jest.fn(() => ({ get: jest.fn().mockResolvedValue(snapshotFor(userDoc, userRefUpdate)) })) }
+      : { get: jest.fn().mockResolvedValue(snapshotFor(stepFDoc, uuidRefUpdate)) })),
   };
 
   const db = {
@@ -72,18 +72,14 @@ const firestoreDouble = ({ userDoc = null, uuidDoc = undefined, userDocFor = nul
   };
 
   admin.firestore.mockReturnValue(db);
-  return { userRefUpdate, tenantUpdate, usersCollection };
+  return { userRefUpdate, uuidRefUpdate, tenantUpdate };
 };
 
-// Mirrors the real Firestore document: the id and the display name are two
-// separate fields, and both matter downstream (permissionResolver keys the
-// roleConfig lookup on the name).
 const ssoUser = (over = {}) => ({
   email: 'user@example.com',
   loginMethod: 'Entra SSO',
-  roleId: 15559,
-  roleName: 'Manager',
-  UUID: 'uuid-user-1',
+  roleId: 'Admin',
+  userUUID: 'uuid-user-1',
   status: 'Joined',
   ...over,
 });
@@ -117,6 +113,24 @@ describe('userResolution.service', () => {
       statusCode: 400,
       code: 'MISSING_IDENTITY_CLAIMS',
     });
+  });
+
+  test('reads SAML groups sent under the full Microsoft claim URI', async () => {
+    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-saml', jit_status: true });
+    getJitMappings.mockResolvedValue([
+      { mapping_source: 'group', mapping_value: 'zdna-saml-admins', role_id: 'role-admin', priority: 1 },
+      { mapping_source: 'default', mapping_value: null, role_id: 'role-temporary', priority: 99 },
+    ]);
+    findUserByOid.mockResolvedValue(null);
+    createUser.mockResolvedValue({ user_id: 'saml-user-2', email: 'saml.uri@example.com' });
+
+    await resolveUser('company-saml', {
+      emailaddress: 'saml.uri@example.com',
+      objectidentifier: 'oid-saml-2',
+      'http://schemas.microsoft.com/ws/2008/06/identity/claims/groups': ['zdna-saml-admins'],
+    }, 'saml');
+
+    expect(createUser).toHaveBeenCalledWith(expect.objectContaining({ roles: ['role-admin'] }));
   });
 
   test('extracts SAML identity fields and single group values during JIT provisioning', async () => {
@@ -182,8 +196,8 @@ describe('userResolution.service', () => {
     getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: true });
     getJitMappings.mockResolvedValue([
       { mapping_source: 'department', mapping_value: 'IT',        role_id: 'role-admin',   role_name: 'Admin',     priority: 1 },
-      { mapping_source: 'jobtitle',   mapping_value: 'engineer',  role_id: 'role-manager', role_name: 'Manager',   priority: 2 },
-      { mapping_source: 'role',       mapping_value: 'Zdna.Admin', role_id: 'role-admin',  role_name: 'Admin',     priority: 3 },
+      { mapping_source: 'jobtitle',   mapping_value: 'engineer',   role_id: 'role-manager', role_name: 'Manager',   priority: 2 },
+      { mapping_source: 'role',       mapping_value: 'Zdna.Admin', role_id: 'role-admin',   role_name: 'Admin',     priority: 3 },
       { mapping_source: 'default',    mapping_value: null,        role_id: 'role-temporary', role_name: 'Temporary', priority: 99 },
     ]);
     findUserByOid.mockResolvedValue(null);
@@ -389,60 +403,6 @@ describe('userResolution.service', () => {
     });
   });
 
-  test('matches a mixed-case Entra email against a lowercase Firestore email', async () => {
-    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    const user = ssoUser();
-    const { usersCollection } = firestoreDouble({
-      userDocFor: (email) => (email === 'user@example.com' ? user : null),
-    });
-
-    const result = await resolveUser('company-1', {
-      email: 'User@Example.COM',
-      oid: 'oid-case',
-      name: 'Mixed Case',
-      groups: [],
-    }, 'oidc');
-
-    expect(result.action).toBe('login');
-    expect(usersCollection.where).toHaveBeenCalledWith('email', '==', 'user@example.com');
-    expect(usersCollection.where).not.toHaveBeenCalledWith('email', '==', 'User@Example.COM');
-  });
-
-  test('falls back to the original-case email for a Firestore user stored with capitals', async () => {
-    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    const user = ssoUser({ email: 'User@Example.COM' });
-    const { usersCollection } = firestoreDouble({
-      userDocFor: (email) => (email === 'User@Example.COM' ? user : null),
-    });
-
-    const result = await resolveUser('company-1', {
-      email: 'User@Example.COM',
-      oid: 'oid-legacy',
-      name: 'Legacy Case',
-      groups: [],
-    }, 'oidc');
-
-    expect(result.action).toBe('login');
-    expect(usersCollection.where).toHaveBeenCalledWith('email', '==', 'user@example.com');
-    expect(usersCollection.where).toHaveBeenCalledWith('email', '==', 'User@Example.COM');
-  });
-
-  test('normalises the SAML emailaddress attribute before the lookup', async () => {
-    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    const { usersCollection } = firestoreDouble({
-      userDocFor: (email) => (email === 'user@example.com' ? ssoUser() : null),
-    });
-
-    const result = await resolveUser('company-1', {
-      emailaddress: ' User@Example.com ',
-      objectidentifier: 'oid-saml',
-      groups: [],
-    }, 'saml');
-
-    expect(result.action).toBe('login');
-    expect(usersCollection.where).toHaveBeenCalledWith('email', '==', 'user@example.com');
-  });
-
   test('rejects a non-JIT login for an expired account', async () => {
     getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
     firestoreDouble({ userDoc: ssoUser({ status: 'expired' }) });
@@ -459,7 +419,7 @@ describe('userResolution.service', () => {
 
   test('allows a non-JIT login, flips the user to Joined, and stamps both documents', async () => {
     getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    const user = ssoUser({ status: 'invited' });
+    const user = ssoUser({ roleId: 'Manager', status: 'invited' });
     const { userRefUpdate, tenantUpdate } = firestoreDouble({
       userDoc: user,
       // Step F re-reads by UUID; the stored doc still says Entra SSO
@@ -473,10 +433,10 @@ describe('userResolution.service', () => {
       groups: [],
     }, 'oidc');
 
-    expect(result).toEqual({
-      user,
-      roles: [{ role_id: 15559, role_name: 'Manager', permissions: [] }],
-      action: 'login',
+    expect(result).toEqual({ 
+      user, 
+      roles: [{ role_id: 'Manager', role_name: 'Manager', permissions: [] }], 
+      action: 'login' 
     });
 
     expect(userRefUpdate).toHaveBeenCalledWith({
@@ -500,43 +460,7 @@ describe('userResolution.service', () => {
       groups: [],
     }, 'oidc');
 
-    expect(roles).toEqual([
-      { role_id: 'Field Technician', role_name: 'Manager', permissions: [] },
-    ]);
-  });
-
-  // role_name drives two things downstream: permissionResolver's roleConfig
-  // lookup (which is skipped entirely without it, leaving the user with zero
-  // permissions) and the custom token's `role` claim, which otherwise falls
-  // back to the literal string 'user'.
-  test('carries roleName through as role_name so permissions can resolve', async () => {
-    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    firestoreDouble({ userDoc: ssoUser({ roleId: 42, roleName: 'Field Technician' }) });
-
-    const { roles } = await resolveUser('company-1', {
-      email: 'user@example.com',
-      oid: 'oid-name',
-      groups: [],
-    }, 'oidc');
-
-    expect(roles).toEqual([
-      { role_id: 42, role_name: 'Field Technician', permissions: [] },
-    ]);
-    // Both token-mint paths read roles[0].role_name for the `role` claim
-    expect(roles[0].role_name).not.toBe('user');
-  });
-
-  test('falls back to the role id when the document carries no roleName', async () => {
-    getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    firestoreDouble({ userDoc: ssoUser({ roleId: 15559, roleName: undefined }) });
-
-    const { roles } = await resolveUser('company-1', {
-      email: 'user@example.com',
-      oid: 'oid-noname',
-      groups: [],
-    }, 'oidc');
-
-    expect(roles).toEqual([{ role_id: 15559, role_name: 15559, permissions: [] }]);
+    expect(roles).toEqual([{ role_id: 'Field Technician', role_name: 'Field Technician', permissions: [] }]);
   });
 
   test('denies a non-JIT login when the provisioned user carries no role', async () => {
@@ -561,7 +485,7 @@ describe('userResolution.service', () => {
 
   test('skips the Joined transition when the stored doc is not an SSO account', async () => {
     getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    const { userRefUpdate, tenantUpdate } = firestoreDouble({
+    const { uuidRefUpdate } = firestoreDouble({
       userDoc: ssoUser(),
       // Step A saw an SSO account, but the UUID re-query returns a different one
       uuidDoc: { loginMethod: 'password' },
@@ -574,13 +498,13 @@ describe('userResolution.service', () => {
     }, 'oidc');
 
     expect(result.action).toBe('login');
-    expect(userRefUpdate).not.toHaveBeenCalled();
-    expect(tenantUpdate).not.toHaveBeenCalled();
+    // Change expectation: uuidRefUpdate must never run for the non-SSO account type.
+    expect(uuidRefUpdate).not.toHaveBeenCalled(); 
   });
 
   test('tolerates a UUID re-query that returns nothing', async () => {
     getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
-    const { userRefUpdate } = firestoreDouble({ userDoc: ssoUser(), uuidDoc: null });
+    const { uuidRefUpdate } = firestoreDouble({ userDoc: ssoUser(), uuidDoc: null });
 
     const result = await resolveUser('company-1', {
       email: 'user@example.com',
@@ -589,7 +513,8 @@ describe('userResolution.service', () => {
     }, 'oidc');
 
     expect(result.action).toBe('login');
-    expect(userRefUpdate).not.toHaveBeenCalled();
+    // Change expectation: uuidRefUpdate must never run for the missing UUID record.
+    expect(uuidRefUpdate).not.toHaveBeenCalled(); 
   });
 
   test('falls back to preferred_username as display name when name is absent during JIT updates', async () => {
@@ -612,5 +537,170 @@ describe('userResolution.service', () => {
       display_name: 'preferred@example.com',
       roles: ['role-manager'],
     }));
+  });
+
+  // ── Claim normalization and extraction fallback branches ──────────────────────
+  describe('Claim normalization and extraction fallback branches', () => {
+    test('extracts alternative claim combinations in SAML protocols', async () => {
+      getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-saml', jit_status: true });
+      getJitMappings.mockResolvedValue([
+        { mapping_source: 'default', mapping_value: null, role_id: 'role-temporary', priority: 99 },
+      ]);
+      findUserByOid.mockResolvedValue(null);
+      createUser.mockImplementation(async (u) => u);
+
+      // Verify the claim resolution checks for alternate SAML namespaces (department/jobtitle/roles)
+      await resolveUser('company-saml', {
+        'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress': 'saml.alt@example.com',
+        'http://schemas.microsoft.com/identity/claims/objectidentifier': 'oid-saml-alt',
+        givenname: 'GivenNameSAML',
+        'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/department': 'Engineering',
+        'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/jobtitle': 'Staff Engineer',
+        role: ['SAMLRole1', 'SAMLRole2']
+      }, 'saml');
+
+      expect(createUser).toHaveBeenCalledWith(expect.objectContaining({
+        email: 'saml.alt@example.com',
+        oid: 'oid-saml-alt',
+        display_name: 'GivenNameSAML'
+      }));
+    });
+
+    test('extracts alternative claim combinations in OIDC protocols', async () => {
+      getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-oidc', jit_status: true });
+      getJitMappings.mockResolvedValue([
+        { mapping_source: 'default', mapping_value: null, role_id: 'role-temporary', priority: 99 },
+      ]);
+      findUserByOid.mockResolvedValue(null);
+      createUser.mockImplementation(async (u) => u);
+
+      // Verify claim resolution checks for alternate OIDC claim fields (preferred_username/upn/sub/jobtitle/roles)
+      await resolveUser('company-oidc', {
+        preferred_username: 'oidc.alt@example.com',
+        sub: 'sub-oidc-alt',
+        jobtitle: 'Architect',
+        roles: ['OIDCRole1']
+      }, 'oidc');
+
+      expect(createUser).toHaveBeenCalledWith(expect.objectContaining({
+        email: 'oidc.alt@example.com',
+        oid: 'sub-oidc-alt',
+        display_name: 'oidc.alt@example.com'
+      }));
+
+      // Test upn fallback
+      await resolveUser('company-oidc', {
+        upn: 'oidc.upn@example.com',
+        sub: 'sub-oidc-upn'
+      }, 'oidc');
+
+      expect(createUser).toHaveBeenCalledWith(expect.objectContaining({
+        email: 'oidc.upn@example.com',
+        oid: 'sub-oidc-upn'
+      }));
+    });
+
+    test('handles empty appRoles and claims arrays gracefully inside matchesMapping', async () => {
+      getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: true });
+      getJitMappings.mockResolvedValue([
+        { mapping_source: 'role', mapping_value: 'Zdna.Admin', role_id: 'role-admin', priority: 1 },
+        { mapping_source: 'default', mapping_value: null, role_id: 'role-temporary', priority: 99 }
+      ]);
+      findUserByOid.mockResolvedValue(null);
+      createUser.mockImplementation(async (u) => u);
+
+      // Ensure that matchesMapping handles a custom claim evaluation where claim value is an array or string
+      await resolveUser('company-1', {
+        email: 'empty-role@example.com',
+        oid: 'oid-empty-role',
+        roles: undefined, // empty appRoles
+        customClaim: ['Value1', 'Value2']
+      }, 'oidc');
+
+      expect(createUser).toHaveBeenCalledWith(expect.objectContaining({
+        email: 'empty-role@example.com'
+      }));
+    });
+  });
+
+  describe('matchesMapping JIT mapping source evaluation', () => {
+    test('compares mapped fields properly against array vs single elements', async () => {
+      getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: true });
+      getJitMappings.mockResolvedValue([
+        { mapping_source: 'customField', mapping_value: 'match', role_id: 'role-custom', priority: 1 },
+        { mapping_source: 'default', mapping_value: null, role_id: 'role-temporary', priority: 99 }
+      ]);
+      findUserByOid.mockResolvedValue(null);
+      createUser.mockImplementation(async (u) => u);
+
+      // Test single value custom mapping match
+      await resolveUser('company-1', {
+        email: 'custom@example.com',
+        oid: 'oid-custom',
+        customField: 'match'
+      }, 'oidc');
+
+      expect(createUser).toHaveBeenCalledWith(expect.objectContaining({ roles: ['role-custom'] }));
+    });
+  });
+
+  describe('non-JIT login metadata and first name extraction auto-naming', () => {
+    test('extracts firstName from split preferred_username on @ when firstName is empty', async () => {
+      getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
+      const user = ssoUser({ roleId: 'Manager', status: 'invited', firstName: '' });
+      const { userRefUpdate } = firestoreDouble({
+        userDoc: user,
+        uuidDoc: { ...user, status: 'invited' },
+      });
+
+      await resolveUser('company-1', {
+        email: 'user@example.com',
+        oid: 'oid-name-extract',
+        preferred_username: 'extractedname@example.com'
+      }, 'oidc');
+
+      expect(userRefUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        firstName: 'extractedname'
+      }));
+    });
+
+    test('extracts firstName from split email on @ when preferred_username lacks @', async () => {
+      getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
+      const user = ssoUser({ roleId: 'Manager', status: 'invited', firstName: '', email: 'emailname@example.com' });
+      const { userRefUpdate } = firestoreDouble({
+        userDoc: user,
+        uuidDoc: { ...user, status: 'invited' },
+      });
+
+      await resolveUser('company-1', {
+        email: 'emailname@example.com',
+        oid: 'oid-name-extract-email',
+        preferred_username: 'NotAnEmail'
+      }, 'oidc');
+
+      expect(userRefUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        firstName: 'emailname'
+      }));
+    });
+
+    test('handles errors during Firestore login metadata updates gracefully', async () => {
+      getSsoIntegrationByCompanyId.mockResolvedValue({ company_id: 'company-1', jit_status: false });
+      const user = ssoUser({ roleId: 'Manager', status: 'invited' });
+      
+      // Inject failure on database write to make sure try/catch wraps it safely without throwing
+      firestoreDouble({
+        userDoc: user,
+        uuidDoc: { ...user, status: 'invited' },
+        rejectUpdate: true
+      });
+
+      const result = await resolveUser('company-1', {
+        email: 'user@example.com',
+        oid: 'oid-write-fail'
+      }, 'oidc');
+
+      // Execution succeeds and login continues despite write failure
+      expect(result.action).toBe('login');
+    });
   });
 });

@@ -23,4 +23,5 @@ USER node
 
 # Migrations before the server, per the roleManagement pattern. A failed
 # migration exits non-zero so the container never starts.
+
 CMD ["sh", "-c", "node scripts/migrate.js && node server.js"]

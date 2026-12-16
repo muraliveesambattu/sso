@@ -187,4 +187,59 @@ describe('permissionResolver.service (RMS user-centric)', () => {
 
     expect((await resolvePermissions(ROLES, USER)).source).toBe('none');
   });
+
+  test('resolves userKey backstop priorities during RMS request validation', async () => {
+    configureRms();
+    fetchSpy.mockResolvedValueOnce(rmsTokenResponse).mockResolvedValueOnce(rmsUserFound);
+
+    // Case A: user has no oid but has user_id
+    const userWithUserId = { email: 'user@example.com', user_id: 'user-id-only' };
+    await resolvePermissions(ROLES, userWithUserId);
+    expect(fetchSpy).toHaveBeenLastCalledWith('http://rms.local/api/user', expect.objectContaining({
+      headers: expect.objectContaining({ zuid: 'user-id-only' }),
+    }));
+
+    // Case B: user has no oid, no user_id but has id
+    fetchSpy.mockResolvedValueOnce(rmsUserFound);
+    const userWithId = { email: 'user@example.com', id: 'id-only' };
+    await resolvePermissions(ROLES, userWithId);
+    expect(fetchSpy).toHaveBeenLastCalledWith('http://rms.local/api/user', expect.objectContaining({
+      headers: expect.objectContaining({ zuid: 'id-only' }),
+    }));
+
+    // Case C: user lacks all key fields (should fall back to empty string)
+    fetchSpy.mockResolvedValueOnce(rmsUserFound);
+    const userWithoutKeys = { email: 'user@example.com' };
+    await resolvePermissions(ROLES, userWithoutKeys);
+    expect(fetchSpy).toHaveBeenLastCalledWith('http://rms.local/api/user', expect.objectContaining({
+      headers: expect.objectContaining({ zuid: '' }),
+    }));
+  });
+
+  test('resolves fallback default values when roles is not an array', async () => {
+    const result = await resolvePermissions(null, USER);
+    expect(result.source).toBe('none');
+    expect(result.permissions).toEqual([]);
+  });
+
+  test('caches authentication tokens until expiration limit occurs', async () => {
+    configureRms();
+    
+    const expiredTokenResponse = { 
+      ok: true, 
+      json: async () => ({ access_token: 'rms-token-expired', expires_in: -10 }) 
+    };
+    
+    fetchSpy
+      .mockResolvedValueOnce(expiredTokenResponse)
+      .mockResolvedValueOnce(rmsUserFound)
+      .mockResolvedValueOnce(rmsTokenResponse)
+      .mockResolvedValueOnce(rmsUserFound);
+
+    await resolvePermissions(ROLES, USER);
+    await resolvePermissions(ROLES, USER);
+
+    const tokenCalls = fetchSpy.mock.calls.filter(([url]) => url === 'http://oauth.local/token');
+    expect(tokenCalls).toHaveLength(2);
+  });
 });

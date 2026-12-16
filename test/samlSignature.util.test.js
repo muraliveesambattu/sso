@@ -1,7 +1,10 @@
-jest.mock('../src/config/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
+jest.mock('../src/config/logger', () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+}));
 
 const forge = require('node-forge');
 const { SignedXml } = require('xml-crypto');
+const { logger } = require('../src/config/logger');
 const { verifyXmlSignature } = require('../src/utils/saml/samlSignature.util');
 
 // Generate a self-signed cert + matching private key, then enveloped-sign an XML
@@ -45,6 +48,10 @@ const xmlNoSig = `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:proto
 const xmlWithFakeSig = `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo></SignedInfo><SignatureValue>AAAA</SignatureValue></Signature></samlp:Response>`;
 
 describe('samlSignature.util — verifyXmlSignature', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
   test('throws INVALID_XML_INPUT for empty / non-string xml', () => {
     for (const bad of ['', '   ', null, undefined, 123]) {
       try { verifyXmlSignature(bad, DUMMY_CERT_B64); throw new Error('no throw'); }
@@ -63,17 +70,10 @@ describe('samlSignature.util — verifyXmlSignature', () => {
   });
 
   test('never accepts an invalid/forged signature (throws or returns non-true)', () => {
-    // Security property: a forged/invalid signature must NOT verify as true.
-    // Rejection may surface either way — a thrown error (raw parse failure or a
-    // coded SIGNATURE/INVALID error) or a non-true return — and both satisfy the
-    // property, so assert on whichever path was taken rather than swallowing it.
     let accepted = false;
     try {
       accepted = verifyXmlSignature(xmlWithFakeSig, DUMMY_CERT_B64) === true;
     } catch (e) {
-      // `accepted` is still false here — the assignment above never completed.
-      // Assert the rejection is a real Error, so a stray string throw or a
-      // non-Error value would fail the test instead of quietly passing.
       expect(e).toBeInstanceOf(Error);
     }
     expect(accepted).toBe(false);
@@ -87,8 +87,66 @@ describe('samlSignature.util — verifyXmlSignature', () => {
   test('rejects a signed assertion when verified with a DIFFERENT cert', () => {
     const { signedXml } = makeSignedXml();
     const { certPem: otherCert } = makeSignedXml(); // unrelated key/cert
-    let accepted = false;
-    try { accepted = verifyXmlSignature(signedXml, otherCert) === true; } catch { accepted = false; }
-    expect(accepted).toBe(false);
+    expect(() => verifyXmlSignature(signedXml, otherCert)).toThrow(
+      expect.objectContaining({ code: 'SIGNATURE_VERIFICATION_ERROR', statusCode: 400 })
+    );
+  });
+
+  // ==========================================
+  // NEW ADDITIONS FOR >90% CODE COVERAGE
+  // ==========================================
+
+  test('handles data-URL prefixed certificate values correctly in formatCertAsPem', () => {
+    const { signedXml, certPem } = makeSignedXml();
+    const derB64 = certPem
+      .replace(/-----BEGIN CERTIFICATE-----/, '')
+      .replace(/-----END CERTIFICATE-----/, '')
+      .replaceAll(/\s+/g, '');
+    const dataUrlCert = `data:application/x-x509-ca-cert;base64,${derB64}`;
+
+    expect(verifyXmlSignature(signedXml, dataUrlCert)).toBe(true);
+  });
+
+  test('handles base64-encoded full PEM structures (Case 1) correctly in formatCertAsPem', () => {
+    const { signedXml, certPem } = makeSignedXml();
+    const base64Pem = Buffer.from(certPem, 'utf-8').toString('base64');
+
+    expect(verifyXmlSignature(signedXml, base64Pem)).toBe(true);
+  });
+
+  test('handles raw base64 DER certificate bodies (Case 3) correctly in formatCertAsPem', () => {
+    const { signedXml, certPem } = makeSignedXml();
+    const derB64 = certPem
+      .replace(/-----BEGIN CERTIFICATE-----/, '')
+      .replace(/-----END CERTIFICATE-----/, '')
+      .replaceAll(/\s+/g, '');
+
+    expect(verifyXmlSignature(signedXml, derB64)).toBe(true);
+  });
+
+  test('gracefully catches and logs base64 decoding errors inside formatCertAsPem try-catch block', () => {
+    const { signedXml, certPem } = makeSignedXml();
+    const spy = jest.spyOn(Buffer, 'from').mockImplementationOnce(() => {
+      throw new Error('Base64 decode failed');
+    });
+
+    expect(verifyXmlSignature(signedXml, certPem)).toBe(true);
+    expect(logger.debug).toHaveBeenCalledWith(
+      'formatCertAsPem: base64 decode skipped',
+      expect.objectContaining({ error: 'Base64 decode failed' })
+    );
+    spy.mockRestore();
+  });
+
+  test('handles SignedXml checkSignature exceptions and bubbles SIGNATURE_VERIFICATION_ERROR', () => {
+    const { signedXml } = makeSignedXml();
+    const malformedPemCert = '-----BEGIN CERTIFICATE-----\nMALFORMED_DATA\n-----END CERTIFICATE-----';
+
+    expect(() => verifyXmlSignature(signedXml, malformedPemCert)).toThrow(
+      expect.objectContaining({
+        code: 'SIGNATURE_VERIFICATION_ERROR',
+        statusCode: 400,
+      })
+    );
   });
 });

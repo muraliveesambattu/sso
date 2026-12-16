@@ -13,6 +13,8 @@
 
 const ssoDataService = require('../services/db/ssoDataService');
 const { logger }     = require('../config/logger');
+const { validateSsoConfiguration } = require('../services/SSO/testConnection.service');
+const { maskInput } = require('../utils/shared/maskId.util');
 
 // GET /sso/config?company_id=xxx  or  /sso/config?domain=zebra.com
 const handleGetSsoConfig = async (req, res, next) => {
@@ -39,7 +41,11 @@ const handleGetSsoConfig = async (req, res, next) => {
       });
     }
 
-    logger.info('Admin: get SSO config', { action: 'admin_get_config', company_id, domain });
+    logger.info('Admin: get SSO config', {
+      action: 'admin_get_config',
+      companyIdMasked: company_id ? maskInput(String(company_id)) : undefined,
+      domain,
+    });
 
     const config = await ssoDataService.getSsoConfigDetails({ company_id, domain });
 
@@ -61,7 +67,7 @@ const handleGetSsoConfig = async (req, res, next) => {
 const handleSetSsoStatus = async (req, res, next) => {
   try {
     const { company_id } = req.params;
-    const { status }     = req.body;
+    const { status } = req.body;
 
     if (!['active', 'inactive'].includes(status)) {
       return res.status(400).json({
@@ -70,7 +76,12 @@ const handleSetSsoStatus = async (req, res, next) => {
       });
     }
 
-    logger.info('Admin: set SSO status', { action: 'admin_set_status', company_id, status });
+    logger.info('Admin: set SSO status', {
+      action: 'admin_set_status',
+      companyIdMasked: maskInput(String(company_id)),
+      status,
+    });
+
 
     const updated = await ssoDataService.setSsoStatus(company_id, status);
 
@@ -90,10 +101,14 @@ const handleSetSsoStatus = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: `SSO ${status === 'active' ? 'activated' : 'deactivated'} for ${company_id}`,
-      data:    { company_id, sso_status: status },
+      data: { company_id, sso_status: status },
     });
   } catch (err) {
-    logger.error('Admin: set SSO status failed', { action: 'admin_set_status_error', error: err.message });
+    logger.error('Admin: set SSO status failed', {
+      action: 'admin_set_status_error',
+      companyIdMasked: maskInput(String(req.params.company_id)),
+      error: err.message,
+    });
     next(err);
   }
 };
@@ -112,7 +127,10 @@ const handleDeleteSsoConfig = async (req, res, next) => {
       });
     }
 
-    logger.info('Admin: delete SSO config', { action: 'admin_delete_config', company_id });
+    logger.info('Admin: delete SSO config', {
+      action: 'admin_delete_config',
+      companyIdMasked: maskInput(String(company_id)),
+    });
 
     await ssoDataService.deleteSsoConfig(company_id);
 
@@ -123,10 +141,14 @@ const handleDeleteSsoConfig = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: `SSO configuration deleted for ${company_id}`,
-      data:    { company_id, domain: config.integration?.domains },
+      data: { company_id, domain: config.integration?.domains },
     });
   } catch (err) {
-    logger.error('Admin: delete SSO config failed', { action: 'admin_delete_config_error', error: err.message });
+    logger.error('Admin: delete SSO config failed', {
+      action: 'admin_delete_config_error',
+      companyIdMasked: maskInput(String(req.params.company_id)),
+      error: err.message,
+    });
     next(err);
   }
 };

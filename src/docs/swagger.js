@@ -176,8 +176,7 @@ X-Admin-API-Key: <your-admin-api-key>
           properties: {
             protocol:      { type: 'string', enum: ['oidc', 'saml'], example: 'oidc' },
             idp:           { type: 'string', example: 'microsoft_entra' },
-            company_id:    { type: 'string', description: "Configuring admin's tenant id (sole owner key)", example: 'noaq1xgCe5otm425Yhk3' },
-            domains:       { type: 'array', items: { type: 'string' }, example: ['gmail-local.com'] },
+            domains:       { type: 'string', example: 'gmail-local.com' },
             tenant_id:     { type: 'string', format: 'uuid', example: '00000000-0000-0000-0000-000000000000' },
             client_id:     { type: 'string', format: 'uuid', example: '11111111-1111-1111-1111-111111111111' },
             auth_method:   { type: 'string', enum: ['client_secret_post', 'private_key_jwt', 'none'], example: 'client_secret_post' },
@@ -190,7 +189,6 @@ X-Admin-API-Key: <your-admin-api-key>
                 type: 'object',
                 properties: {
                   zdna_role:      { type: 'string', example: 'role-admin' },
-                  role_name:      { type: 'string', example: 'Admin', description: 'Display name stored on the mapping; falls back to zdna_role' },
                   mapping_source: { type: 'string', enum: ['group', 'default'], example: 'default' },
                   mapping_value:  { type: 'string', nullable: true, example: 'zdna-admins' },
                 },

@@ -4,17 +4,17 @@
  */
 
 const { getSsoIntegrationByCompanyId, getOidcConfig } = require('../db/ssoDataService');
-const { verifyJwtSignature }                      = require('../../utils/oidc/jwkValidation.util');
+const { verifyJwtSignature } = require('../../utils/oidc/jwkValidation.util');
 const { validateTokenClaims, validateUserClaims } = require('../../utils/oidc/tokenValidation.util');
 const { exchangeCodeForTokens, decodeJwt, generateJwtAssertion } = require('../../utils/oidc/tokenExchange.util');
 const { fetchUserGroupsFromGraph, fetchUserProfileFromGraph } = require('../../utils/oidc/GraphApi.utils');
-const { resolveUser }                             = require('../SSO/userResolution.service');
-const { resolvePermissions }                      = require('../SSO/permissionResolver.service');
+const { resolveUser } = require('../SSO/userResolution.service');
+const { resolvePermissions } = require('../SSO/permissionResolver.service');
 const { generateCustomToken, getTenantFriendlyId } = require('../../utils/firebase/firebaseAdmin.util');
-const { logger }                                  = require('../../config/logger');
-const { microsoft }                               = require('../../config/constants');
+const { logger } = require('../../config/logger');
+const { microsoft ,CONSUMER_MSA_TENANT} = require('../../config/constants');
 
-const CONSUMER_MSA_TENANT = '9188040d-6c67-4c5b-b112-36a304b66dad';
+
 
 const resolveEnvRef = (val) => {
   if (typeof val === 'string' && val.startsWith('env:')) return process.env[val.slice(4)] || null;
@@ -101,8 +101,8 @@ const oidcTokenExchangeService = async (code, companyId, codeVerifier, nonce, cl
 
     // Step 7.5 — Cross-validate tenant
     const storedTenantId = ssoIntegration.entra_tenant_id;
-    const tokenTenantId  = idTokenClaims.tid;
-    const tenantMatches  =
+    const tokenTenantId = idTokenClaims.tid;
+    const tenantMatches =
       storedTenantId === 'common' ||
       (storedTenantId === 'consumers' && tokenTenantId === CONSUMER_MSA_TENANT) ||
       storedTenantId === tokenTenantId;
@@ -134,9 +134,9 @@ const oidcTokenExchangeService = async (code, companyId, codeVerifier, nonce, cl
       ...idTokenClaims,
       groups,
       department: profile.department,
-      jobTitle:   profile.jobTitle,
+      jobTitle: profile.jobTitle,
     };
-    const userClaims    = validateUserClaims(enrichedClaims, null);
+    const userClaims = validateUserClaims(enrichedClaims, null);
     logger.info('Step 8 OK: Identity extracted', {
       action: 'step_identity', groups: groups.length,
       source: idTokenClaims._claim_names?.groups ? 'graph_api' : 'jwt_claim',
@@ -162,16 +162,21 @@ const oidcTokenExchangeService = async (code, companyId, codeVerifier, nonce, cl
       company_id: companyId,
       resolvedPerms,
     });
-
     // Step 10 — Generate Firebase Custom Token
-    const zdnaTenantId = resolution.user.user_id;
+    const zdnaTenantId = resolution.user.user_id || resolution.user.UUID;
+    if (!zdnaTenantId) {
+      const err = new Error('Resolved user has no id');
+      err.statusCode = 500;
+      err.code = 'USER_ID_MISSING';
+      throw err;
+    }
     // Mirror the native login's "Company ID" alias so SSO users show the same
     // friendlyId as the owner tenant (companyId === owner tenant here).
-    const friendlyId   = await getTenantFriendlyId(companyId);
-    const customToken  = await generateCustomToken(zdnaTenantId, {
-      email:       userClaims.email,
-      role:        resolution.roles[0]?.role_name || 'user',
-      roles:       resolution.roles,
+    const friendlyId = await getTenantFriendlyId(companyId);
+    const customToken = await generateCustomToken(zdnaTenantId, {
+      email: userClaims.email,
+      role: resolution.roles[0]?.role_name || 'user',
+      roles: resolution.roles,
       permissions: resolvedPerms.permissions,
       companyId,
       friendlyId,
@@ -181,23 +186,23 @@ const oidcTokenExchangeService = async (code, companyId, codeVerifier, nonce, cl
 
     // Step 11 — Zero raw tokens
     tokens.access_token = null;
-    tokens.id_token     = null;
+    tokens.id_token = null;
 
     const processingTimeMs = Date.now() - startTime;
     logger.info('Token exchange complete', { action: 'token_exchange_complete', ms: processingTimeMs });
 
     return {
       customToken,
-      user:       resolution.user,
-      roles:      resolution.roles,
+      user: resolution.user,
+      roles: resolution.roles,
       userAction: resolution.action,
       session: {
-        protocol:         'oidc',
-        authMethod:       oidcConfig.client_auth_method,
-        groupSource:      groups.length > 0 && idTokenClaims._claim_names?.groups ? 'graph_api' : 'jwt_claim',
-        tenantScope:      storedTenantId,
+        protocol: 'oidc',
+        authMethod: oidcConfig.client_auth_method,
+        groupSource: groups.length > 0 && idTokenClaims._claim_names?.groups ? 'graph_api' : 'jwt_claim',
+        tenantScope: storedTenantId,
         processingTimeMs,
-        validatedAt:      new Date().toISOString(),
+        validatedAt: new Date().toISOString(),
       },
     };
 

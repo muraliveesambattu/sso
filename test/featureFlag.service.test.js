@@ -1,4 +1,4 @@
-const loadFeatureFlagService = ({ queryImpl } = {}) => {
+const loadFeatureFlagService = ({ queryImpl, firestoreDocGetImpl } = {}) => {
   jest.resetModules();
 
   const query = jest.fn(queryImpl || (async () => []));
@@ -11,8 +11,21 @@ const loadFeatureFlagService = ({ queryImpl } = {}) => {
     QueryTypes: { SELECT: 'SELECT' },
   }));
 
+  // Mock firebase-admin and its firestore components dynamically
+  const mockGet = jest.fn(firestoreDocGetImpl || (async () => ({
+    exists: false,
+    data: () => ({}),
+  })));
+  const mockDoc = jest.fn(() => ({ get: mockGet }));
+  const mockCollection = jest.fn(() => ({ doc: mockDoc }));
+  const mockFirestore = jest.fn(() => ({ collection: mockCollection }));
+
+  jest.doMock('firebase-admin', () => ({
+    firestore: mockFirestore,
+  }));
+
   const service = require('../src/services/featureFlag.service');
-  return { ...service, query, logger };
+  return { ...service, query, logger, mockGet, mockDoc, mockCollection, mockFirestore };
 };
 
 describe('featureFlag.service', () => {
@@ -105,6 +118,72 @@ describe('featureFlag.service', () => {
           flagName: 'sso_enabled',
           enabled: false,
           updatedBy: 'admin@example.com',
+        },
+      })
+    );
+  });
+
+  test('uses the Firestore value when firestore contains the flag configuration', async () => {
+    const { isEnabled, mockGet } = loadFeatureFlagService({
+      firestoreDocGetImpl: async () => ({
+        exists: true,
+        data: () => ({ sso_enabled: false }),
+      }),
+    });
+
+    await expect(isEnabled('company-7', 'sso_enabled')).resolves.toBe(false);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  test('falls back to DB when firestore contains document but flag is undefined', async () => {
+    const { isEnabled, query } = loadFeatureFlagService({
+      firestoreDocGetImpl: async () => ({
+        exists: true,
+        data: () => ({}),
+      }),
+      queryImpl: async () => [{ enabled: false }],
+    });
+
+    await expect(isEnabled('company-8', 'sso_enabled')).resolves.toBe(false);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  test('falls back to DB when firestore read fails', async () => {
+    const { isEnabled, query } = loadFeatureFlagService({
+      firestoreDocGetImpl: async () => { throw new Error('firestore timeout'); },
+      queryImpl: async () => [{ enabled: false }],
+    });
+
+    await expect(isEnabled('company-9', 'jit_enabled')).resolves.toBe(false);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  test('uses default values in getFlagsForCompany when DB value is null', async () => {
+    const { getFlagsForCompany } = loadFeatureFlagService({
+      queryImpl: async () => null,
+    });
+
+    const result = await getFlagsForCompany('company-10');
+    expect(result).toEqual({
+      sso_enabled: { enabled: true, source: 'default' },
+      jit_enabled: { enabled: true, source: 'default' },
+    });
+  });
+
+  test('writes valid flags to PostgreSQL with null updatedBy fallback when not provided', async () => {
+    const { setFlag, query } = loadFeatureFlagService({
+      queryImpl: async () => [],
+    });
+
+    await expect(setFlag('company-11', 'jit_enabled', true)).resolves.toBeUndefined();
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO feature_flags'),
+      expect.objectContaining({
+        replacements: {
+          companyId: 'company-11',
+          flagName: 'jit_enabled',
+          enabled: true,
+          updatedBy: null,
         },
       })
     );

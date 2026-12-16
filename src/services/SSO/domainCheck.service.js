@@ -170,8 +170,8 @@ const buildOidcResponse = async (config) => {
 
 // ── SAML Response Builder ─────────────────────────────────────────────────────
 
-const buildSamlResponse = async (config, session, sessionID) => {
-  const redirectUrl = await buildSamlRedirectUrl(
+const buildSamlResponse = async (config, session, sessionID,email) => {
+  let redirectUrl = await buildSamlRedirectUrl(
     config.entity_id,
     config.acs_url,
     config.sso_url,
@@ -179,6 +179,11 @@ const buildSamlResponse = async (config, session, sessionID) => {
     sessionID,
     config.company_id
   );
+
+  if (email) {
+    const separator = redirectUrl.includes('?') ? '&' : '?';
+    redirectUrl = `${redirectUrl}${separator}login_hint=${encodeURIComponent(email)}&prompt=login`;
+  }
 
   return {
     found:       true,
@@ -233,7 +238,7 @@ const checkDomain = async (email, domain, session, sessionID) => {
       : { found: false, promptOrgDomain: false, message: 'SSO is not available for this domain. Please contact your administrator.' };
   }
 
-  if (config.protocol === 'saml') return buildSamlResponse(config, session, sessionID);
+  if (config.protocol === 'saml') return buildSamlResponse(config, session, sessionID,email);
 
   return await buildOidcResponse(config);
 };

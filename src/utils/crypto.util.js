@@ -14,14 +14,16 @@
  *   ENCRYPTION_KEY = 64-char hex string (32 bytes = 256 bits)
  *
  * Generate a key:
- *   node -e "logger.debug(require('node:crypto').randomBytes(32).toString('hex'))"
+ *   node -e "logger.debug(require('crypto').randomBytes(32).toString('hex'))"
  */
 
 const crypto = require('node:crypto');
 const { logger } = require('../config/logger');
+const { createSsoError } = require('./shared/responseHandler');
 
 const ALGORITHM  = 'aes-256-gcm';
 const ENC_PREFIX = 'enc:';
+const MAX_PRIVATE_KEY_LENGTH = 64 * 1024;
 
 const getKey = () => {
   const hex = process.env.ENCRYPTION_KEY;
@@ -106,4 +108,80 @@ const resolveSecret = (value) => {
   return value;
 };
 
-module.exports = { encrypt, decrypt, isEncrypted, resolveSecret };
+const normalizeThumbprint = (thumbprint) => {
+  if (typeof thumbprint !== 'string') {
+    return null;
+  }
+
+  return thumbprint
+    .replaceAll(':', '')
+    .replaceAll(/\s+/g, '')
+    .toUpperCase();
+};
+
+const validateThumbprint = (thumbprint) => {
+  const normalizedThumbprint = normalizeThumbprint(thumbprint);
+
+  if (
+    !normalizedThumbprint ||
+    !/^(?:[A-F0-9]{40}|[A-F0-9]{64})$/.test(normalizedThumbprint)
+  ) {
+    throw createSsoError(
+      'SSO_CERT_THUMBPRINT_INVALID',
+      'Certificate thumbprint is missing or invalid. Please re-upload the certificate.'
+    );
+  }
+
+  return normalizedThumbprint;
+};
+
+const validatePrivateKey = (privateKey) => {
+  if (typeof privateKey !== 'string' || privateKey.trim().length === 0) {
+    throw createSsoError(
+      'SSO_CERT_REFERENCE_MISSING',
+      'Stored private key is missing. Please re-upload the certificate.'
+    );
+  }
+
+  if (privateKey.length > MAX_PRIVATE_KEY_LENGTH) {
+    throw createSsoError(
+      'SSO_PRIVATE_KEY_TOO_LARGE',
+      'The stored private key exceeds the permitted size.'
+    );
+  }
+
+  return privateKey;
+};
+
+const decryptStoredPrivateKey = (encryptedPrivateKey) => {
+  if (!encryptedPrivateKey) {
+    throw createSsoError(
+      'SSO_CERT_REFERENCE_MISSING',
+      'Stored private key reference is missing. Please re-upload the certificate.'
+    );
+  }
+
+  try {
+    return validatePrivateKey(decrypt(encryptedPrivateKey));
+  } catch (error) {
+    if (
+      error.code === 'SSO_CERT_REFERENCE_MISSING' ||
+      error.code === 'SSO_PRIVATE_KEY_TOO_LARGE'
+    ) {
+      throw error;
+    }
+
+    logger.error('[OIDC] Stored private key decryption failed', {
+      code: error.code || 'CRYPTO_DECRYPTION_FAILED',
+    });
+
+    throw createSsoError(
+      'SSO_PRIVATE_KEY_DECRYPTION_FAILED',
+      'Stored certificate could not be read. Please re-upload the certificate.',
+      500
+    );
+  }
+};
+
+
+module.exports = { encrypt, decrypt, isEncrypted, resolveSecret, decryptStoredPrivateKey, validatePrivateKey,validateThumbprint };

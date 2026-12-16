@@ -35,11 +35,9 @@ describe('oidcRedirect.controller', () => {
   test('redirects frontend errors when Entra returns an error', () => {
     const loader = loadOidcRedirectController({ frontendUrl: 'http://localhost:5173' });
     const res = mockRes();
-
     loader.handleOidcRedirect({
       query: { error: 'access_denied', error_description: 'user cancelled' },
     }, res);
-
     expect(res.redirect).toHaveBeenCalledWith(
       'http://localhost:5173/auth/oidc/error?error=access_denied&description=user%20cancelled'
     );
@@ -49,9 +47,7 @@ describe('oidcRedirect.controller', () => {
   test('returns 400 when code or state are missing', () => {
     const loader = loadOidcRedirectController();
     const res = mockRes();
-
     loader.handleOidcRedirect({ query: { code: 'code-only' } }, res);
-
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Missing code or state in OIDC redirect',
@@ -63,9 +59,7 @@ describe('oidcRedirect.controller', () => {
   test('redirects to the frontend callback in development', () => {
     const loader = loadOidcRedirectController({ nodeEnv: 'development', frontendUrl: 'http://localhost:3000' });
     const res = mockRes();
-
     loader.handleOidcRedirect({ query: { code: 'code-1', state: 'state-1' } }, res);
-
     expect(res.redirect).toHaveBeenCalledWith(
       'http://localhost:3000/auth/oidc/callback?code=code-1&state=state-1'
     );
@@ -75,10 +69,9 @@ describe('oidcRedirect.controller', () => {
   test('serves the built SPA in production', () => {
     const loader = loadOidcRedirectController({ nodeEnv: 'production' });
     const res = mockRes();
-
     loader.handleOidcRedirect({ query: { code: 'code-2', state: 'state-2' } }, res);
-
-    expect(res.sendFile).toHaveBeenCalledWith(expect.stringMatching(/client\/dist\/index\.html$/));
+    // FIX: This regex matches both backslashes (\\) on Windows and forward slashes (/) on other OS.
+    expect(res.sendFile).toHaveBeenCalledWith(expect.stringMatching(/[\\/]client[\\/]dist[\\/]index\.html$/));
     loader.restore();
   });
 });

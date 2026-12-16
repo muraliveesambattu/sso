@@ -58,4 +58,58 @@ describe('domainCheck.Controller', () => {
 
     expect(next).toHaveBeenCalledWith(err);
   });
+
+  // ==========================================
+  // NEW ADDITIONS FOR >90% CODE COVERAGE
+  // ==========================================
+
+  test('handles missing or empty request body parameters (null cases)', async () => {
+    const req = mockReq({}); // req.body.email is undefined, req.body.domain is undefined
+    const res = mockRes();
+    const next = jest.fn();
+    checkDomain.mockResolvedValue({ found: false });
+
+    await domainCheck(req, res, next);
+
+    expect(checkDomain).toHaveBeenCalledWith(
+      null,
+      null,
+      req.session,
+      'session-1'
+    );
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith({ found: false });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  test('handles domain inputs that do not contain an "@" symbol', async () => {
+    const req = mockReq({ domain: 'example.com' }); // domain string without @
+    const res = mockRes();
+    const next = jest.fn();
+    checkDomain.mockResolvedValue({ found: true, protocol: 'saml', company_id: '12345' });
+
+    await domainCheck(req, res, next);
+
+    expect(checkDomain).toHaveBeenCalledWith(
+      null,
+      'example.com',
+      req.session,
+      'session-1'
+    );
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith({ found: true, protocol: 'saml', company_id: '12345' });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  test('handles domain check errors that lack a specific error code', async () => {
+    const req = mockReq({ domain: 'error.com' });
+    const res = mockRes();
+    const next = jest.fn();
+    const err = new Error('Generic internal error'); // Error without .code property
+    checkDomain.mockRejectedValue(err);
+
+    await domainCheck(req, res, next);
+
+    expect(next).toHaveBeenCalledWith(err);
+  });
 });

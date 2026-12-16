@@ -2,13 +2,12 @@ node_modules/
 .env
 .env.production
 .env.dnacloud-demo2-t
-.env.emc-mdnacloud-demo-t
 dist/
 build/
 coverage/
 *.log
 .claude/
-
+.firebase
 # Firebase service account key — never commit
 serviceAccountKey.json
 firebase-sa.json
@@ -36,6 +35,7 @@ sso_Integration/.env.local
 # ── Excluded from the SSO microservice branch (non-service content) ──
 zdna-functions/
 sso_Integration/
+vdi-reference/
 public/
 certs/
 *.zip
@@ -45,6 +45,7 @@ TEST_PLAN.md
 gen-scope-doc.js
 cloudbuild.yaml
 docker-compose.yml
+.dockerignore
 CLAUDE.md
 AGENTS.md
 .DS_Store

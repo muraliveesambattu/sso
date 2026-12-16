@@ -5,6 +5,12 @@ jest.mock('../src/services/db/ssoDataService', () => ({
   invalidateDomainCache: jest.fn(),
 }));
 
+// The controller imports validateSsoConfiguration; mock the service so Jest
+// does not load sequelize (and its ESM-only uuid) through the real one.
+jest.mock('../src/services/SSO/testConnection.service', () => ({
+  validateSsoConfiguration: jest.fn(),
+}));
+
 jest.mock('../src/config/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
@@ -89,5 +95,82 @@ describe('ssoAdmin.controller', () => {
     expect(ssoDataService.deleteSsoConfig).toHaveBeenCalledWith('company-5');
     expect(ssoDataService.invalidateDomainCache).toHaveBeenCalledWith('example.org');
     expect(okRes.status).toHaveBeenCalledWith(200);
+  });
+
+  test('forces bearer-token companyId check overriding domain parameter', async () => {
+    const req = {
+      user: { companyId: 'token-company-123' },
+      query: { domain: 'bypass-attempt.com' }
+    };
+    const res = mockRes();
+    ssoDataService.getSsoConfigDetails.mockResolvedValueOnce({ integration: { company_id: 'token-company-123' } });
+
+    await handleGetSsoConfig(req, res, jest.fn());
+
+    expect(ssoDataService.getSsoConfigDetails).toHaveBeenCalledWith({
+      company_id: 'token-company-123',
+      domain: undefined
+    });
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('passes unexpected errors in handleGetSsoConfig to next middleware', async () => {
+    const req = { query: { company_id: 'company-err' } };
+    const res = mockRes();
+    const next = jest.fn();
+    const error = new Error('Database connection failed');
+    ssoDataService.getSsoConfigDetails.mockRejectedValueOnce(error);
+
+    await handleGetSsoConfig(req, res, next);
+
+    expect(next).toHaveBeenCalledWith(error);
+  });
+
+  test('passes unexpected errors in handleSetSsoStatus to next middleware', async () => {
+    const req = { params: { company_id: 'company-err' }, body: { status: 'active' } };
+    const res = mockRes();
+    const next = jest.fn();
+    const error = new Error('Update transaction aborted');
+    ssoDataService.setSsoStatus.mockRejectedValueOnce(error);
+
+    await handleSetSsoStatus(req, res, next);
+
+    expect(next).toHaveBeenCalledWith(error);
+  });
+
+  test('passes unexpected errors in handleDeleteSsoConfig to next middleware', async () => {
+    const req = { params: { company_id: 'company-err' } };
+    const res = mockRes();
+    const next = jest.fn();
+    const error = new Error('Delete permission denied');
+    ssoDataService.getSsoConfigDetails.mockRejectedValueOnce(error);
+
+    await handleDeleteSsoConfig(req, res, next);
+
+    expect(next).toHaveBeenCalledWith(error);
+  });
+
+  test('handles status activation flow when configuration properties lacks domains caching list', async () => {
+    const req = { params: { company_id: 'company-no-domain' }, body: { status: 'active' } };
+    const res = mockRes();
+    ssoDataService.setSsoStatus.mockResolvedValueOnce(true);
+    ssoDataService.getSsoConfigDetails.mockResolvedValueOnce({ integration: {} });
+
+    await handleSetSsoStatus(req, res, jest.fn());
+
+    expect(ssoDataService.invalidateDomainCache).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('handles deletion flow when config response lacks domains caching list', async () => {
+    const req = { params: { company_id: 'company-no-domain' } };
+    const res = mockRes();
+    ssoDataService.getSsoConfigDetails.mockResolvedValueOnce({ integration: null });
+    ssoDataService.deleteSsoConfig.mockResolvedValueOnce(true);
+
+    await handleDeleteSsoConfig(req, res, jest.fn());
+
+    expect(ssoDataService.invalidateDomainCache).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
   });
 });

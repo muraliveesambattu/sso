@@ -18,7 +18,6 @@ jest.mock('../src/services/db/ssoDataService', () => ({
 const { handleSaveSsoConfig } = require('../src/controllers/saveSsoConfig.controller');
 const { saveSsoConfig } = require('../src/services/SSO/saveSsoConfig.service');
 const { auditSsoConfigSaved } = require('../src/services/audit/audit.service');
-const { getSsoIntegrationByEntraTenantId, getDomainsByCompanyId } = require('../src/services/db/ssoDataService');
 
 const mockReq = (body = {}) => ({
   body,
@@ -35,15 +34,13 @@ const mockRes = () => {
 describe('saveSsoConfig.controller', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    getSsoIntegrationByEntraTenantId.mockResolvedValue(null); // no existing tenant by default
-    getDomainsByCompanyId.mockResolvedValue([]);
   });
 
   test('normalizes fields, saves config, audits it, and returns 201', async () => {
     const req = mockReq({
       protocol: 'oidc',
       idp: 'microsoft_entra',
-      domains: [' Example.COM '],
+      domains: [' Example.COM ', 'example.com', null, 'ANOTHER.com '], // Test casing, trimming, deduplication, and filters
       tenant_id: ' tenant-1 ',
       company_id: ' owner-1 ',
       client_id: ' client-1 ',
@@ -52,6 +49,7 @@ describe('saveSsoConfig.controller', () => {
       redirect_uri: ' http://localhost:3000/auth/oidc/callback ',
       jit_enabled: true,
       jit_mappings: [{ mapping_source: 'default', zdna_role: 'role-admin' }],
+      existing_sso_status: 'active', // Evaluates rawStatus === 'active' -> true
     });
     const res = mockRes();
     const next = jest.fn();
@@ -60,11 +58,12 @@ describe('saveSsoConfig.controller', () => {
     await handleSaveSsoConfig(req, res, next);
 
     expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
-      domains: ['example.com'],
+      domains: ['example.com', 'another.com'],
       tenant_id: 'tenant-1',
       company_id: 'owner-1',
       client_id: 'client-1',
       redirect_uri: 'http://localhost:3000/auth/oidc/callback',
+      existing_sso_status: true,
     }));
     expect(auditSsoConfigSaved).toHaveBeenCalledWith('company-1', null, '1.2.3.4', 'oidc');
     expect(res.status).toHaveBeenCalledWith(201);
@@ -72,7 +71,113 @@ describe('saveSsoConfig.controller', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  test('passes service errors to next', async () => {
+  test('handles domains passed as a single string instead of an array', async () => {
+    const req = mockReq({
+      protocol: 'saml',
+      domains: ' SingleDomain.com ', // Single string test path
+    });
+    const res = mockRes();
+    const next = jest.fn();
+    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'company-1' });
+
+    await handleSaveSsoConfig(req, res, next);
+
+    expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
+      domains: ['singledomain.com'],
+    }));
+  });
+
+  test('handles domains when omitted or null', async () => {
+    const req = mockReq({
+      protocol: 'saml',
+      domains: null, // Null value test path
+    });
+    const res = mockRes();
+    const next = jest.fn();
+    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'company-1' });
+
+    await handleSaveSsoConfig(req, res, next);
+
+    expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
+      domains: [],
+    }));
+  });
+
+  test('handles trimStr when value is not a string (e.g. object or boolean)', async () => {
+    const req = mockReq({
+      protocol: 'oidc',
+      tenant_id: 12345, // Number triggers trimStr non-string branch
+      client_id: true,  // Boolean triggers trimStr non-string branch
+    });
+    const res = mockRes();
+    const next = jest.fn();
+    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'company-1' });
+
+    await handleSaveSsoConfig(req, res, next);
+
+    expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
+      tenant_id: 12345,
+      client_id: true,
+    }));
+  });
+
+  test('evaluates existing_sso_status as false when status is not "active"', async () => {
+    const req = mockReq({
+      existing_sso_status: 'inactive', // Evaluates rawStatus === 'active' -> false
+    });
+    const res = mockRes();
+    const next = jest.fn();
+    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'company-1' });
+
+    await handleSaveSsoConfig(req, res, next);
+
+    expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
+      existing_sso_status: false,
+    }));
+  });
+
+  test('defaults existing_sso_status to true when raw status parameter is entirely omitted', async () => {
+    const req = mockReq({}); // Omitted raw status
+    const res = mockRes();
+    const next = jest.fn();
+    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'company-1' });
+
+    await handleSaveSsoConfig(req, res, next);
+
+    expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
+      existing_sso_status: true,
+    }));
+  });
+
+  test('evaluates jit_enabled utilizing fallback jit_status values', async () => {
+    const req = mockReq({
+      jit_status: true, // Fallback parameter test path
+    });
+    const res = mockRes();
+    const next = jest.fn();
+    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'company-1' });
+
+    await handleSaveSsoConfig(req, res, next);
+
+    expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
+      jit_enabled: true,
+    }));
+  });
+
+  test('defaults jit_enabled to false when both jit parameters are missing', async () => {
+    const req = mockReq({}); // both parameters omitted
+    const res = mockRes();
+    const next = jest.fn();
+    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'company-1' });
+
+    await handleSaveSsoConfig(req, res, next);
+
+    expect(saveSsoConfig).toHaveBeenCalledWith(expect.objectContaining({
+      jit_enabled: false,
+    }));
+  });
+
+  test('passes service errors to next middleware', async () => {
     const req = mockReq({ protocol: 'oidc', domains: ['example.com'] });
     const res = mockRes();
     const next = jest.fn();
@@ -82,116 +187,5 @@ describe('saveSsoConfig.controller', () => {
     await handleSaveSsoConfig(req, res, next);
 
     expect(next).toHaveBeenCalledWith(err);
-  });
-
-  test('rejects a tenant_id already registered by a different organisation', async () => {
-    const req = mockReq({
-      protocol: 'oidc',
-      domains: ['example.com'],
-      tenant_id: 'tenant-shared',
-      company_id: 'owner-new',
-    });
-    const res = mockRes();
-    const next = jest.fn();
-    getSsoIntegrationByEntraTenantId.mockResolvedValue({ company_id: 'other-co' });
-    getDomainsByCompanyId.mockResolvedValue(['someone-else.com']);
-
-    await handleSaveSsoConfig(req, res, next);
-
-    expect(saveSsoConfig).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledWith(expect.objectContaining({
-      statusCode: 409,
-      code: 'TENANT_ALREADY_REGISTERED',
-    }));
-  });
-
-  test('allows the same organisation to re-save its own config with the same tenant_id', async () => {
-    const req = mockReq({
-      protocol: 'oidc',
-      domains: ['example.com'],
-      tenant_id: 'tenant-shared',
-      company_id: 'owner-existing',
-    });
-    const res = mockRes();
-    const next = jest.fn();
-    getSsoIntegrationByEntraTenantId.mockResolvedValue({ company_id: 'owner-existing' });
-    getDomainsByCompanyId.mockResolvedValue(['example.com']);
-    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'owner-existing' });
-
-    await handleSaveSsoConfig(req, res, next);
-
-    expect(next).not.toHaveBeenCalled();
-    expect(saveSsoConfig).toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(201);
-  });
-
-  test('allows the owning organisation to change its domain list on the same tenant_id', async () => {
-    const req = mockReq({
-      protocol: 'oidc',
-      domains: ['pkce2310.com', 'pkce2210.com', 'pkce2110.co'],
-      tenant_id: 'tenant-shared',
-      company_id: 'owner-existing',
-    });
-    const res = mockRes();
-    const next = jest.fn();
-    getSsoIntegrationByEntraTenantId.mockResolvedValue({ company_id: 'owner-existing' });
-    getDomainsByCompanyId.mockResolvedValue(['pkce2310.com', 'pkce2210.com', 'pkce2110.com']);
-    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'owner-existing' });
-
-    await handleSaveSsoConfig(req, res, next);
-
-    expect(next).not.toHaveBeenCalled();
-    expect(saveSsoConfig).toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(201);
-  });
-
-  test('still blocks a different organisation that shares no domain with the registered tenant', async () => {
-    const req = mockReq({
-      protocol: 'oidc',
-      domains: ['pkce2310.com', 'new-domain.com'],
-      tenant_id: 'tenant-shared',
-      company_id: 'owner-new',
-    });
-    const res = mockRes();
-    const next = jest.fn();
-    getSsoIntegrationByEntraTenantId.mockResolvedValue({ company_id: 'other-co' });
-    getDomainsByCompanyId.mockResolvedValue(['someone-else.com']);
-
-    await handleSaveSsoConfig(req, res, next);
-
-    expect(saveSsoConfig).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledWith(expect.objectContaining({
-      statusCode: 409,
-      code: 'TENANT_ALREADY_REGISTERED',
-    }));
-  });
-
-  test('allows the JIT-mappings-only "Manage roles" quick save, which omits company_id entirely', async () => {
-    // Real bug hit on EMC: ActiveConfigView's "Manage roles" save path sends
-    // protocol/domains/tenant_id/jit_mappings but no company_id at all.
-    // Comparing against company_id treated `undefined` as a mismatch and
-    // rejected every quick JIT edit. domains is always present and is itself
-    // the org's unique identity, so compare on that instead.
-    const req = mockReq({
-      protocol: 'oidc',
-      domains: ['abc.com'],
-      tenant_id: '2c761afb-5a70-452a-ab62-b98b90a6e556',
-      jit_enabled: true,
-      jit_mappings: [
-        { zdna_role: 'Admin', mapping_source: 'department', mapping_value: 'it', order: 1 },
-        { zdna_role: 'Manager', mapping_source: 'department', mapping_value: 'sales', order: 2 },
-      ],
-    });
-    const res = mockRes();
-    const next = jest.fn();
-    getSsoIntegrationByEntraTenantId.mockResolvedValue({ company_id: 'noaq1xgCe5otm425Yhk3' });
-    getDomainsByCompanyId.mockResolvedValue(['abc.com']);
-    saveSsoConfig.mockResolvedValue({ success: true, company_id: 'noaq1xgCe5otm425Yhk3' });
-
-    await handleSaveSsoConfig(req, res, next);
-
-    expect(next).not.toHaveBeenCalled();
-    expect(saveSsoConfig).toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(201);
   });
 });

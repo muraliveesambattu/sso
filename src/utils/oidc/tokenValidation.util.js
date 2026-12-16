@@ -11,10 +11,9 @@
 // When entra_tenant_id is 'consumers', the /authorize and /token endpoints
 // accept personal Microsoft accounts, but the id_token issuer always contains
 // this fixed GUID — NOT the word "consumers".
-const CONSUMER_TENANT_ID = '9188040d-6c67-4c5b-b112-36a304b66dad';
 const CLOCK_SKEW_SECONDS = 300;
 const MAX_TOKEN_AGE_SECONDS = 3600;
-const { microsoft } = require('../../config/constants');
+const { microsoft,CONSUMER_MSA_TENANT } = require('../../config/constants');
 
 // Build a 401 auth error with a stable error code.
 const authError = (message, code) =>
@@ -23,7 +22,7 @@ const authError = (message, code) =>
 // Issuer must match the expected Entra tenant endpoint. For the 'common'
 // endpoint the issuer is the user's own tenant, so accept any valid GUID issuer.
 const validateIssuer = (idTokenClaims, tenantId) => {
-  const effectiveTenantId = tenantId === 'consumers' ? CONSUMER_TENANT_ID : tenantId;
+  const effectiveTenantId = tenantId === 'consumers' ? CONSUMER_MSA_TENANT : tenantId;
   const expectedIssuer = microsoft.issuer(effectiveTenantId);
 
   const issuerValid = tenantId === 'common'
@@ -118,3 +117,4 @@ const validateUserClaims = (idTokenClaims, accessTokenClaims) => {
 };
 
 module.exports = { validateTokenClaims, validateUserClaims };
+ 

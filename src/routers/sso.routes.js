@@ -8,6 +8,7 @@ const { handleOidcCallback }    = require('../controllers/oidcTokenExchange.cont
 const { handleOidcRedirect }    = require('../controllers/oidcRedirect.controller');
 const { handleTestConnection }  = require('../controllers/testConnection.controller');
 const { oidcTestCallbackController } = require('../controllers/oidcTestCallback.controller');
+const { handleSamlTestResult } = require('../controllers/samlTestResult.controller');
 const { handleSaveSsoConfig }   = require('../controllers/saveSsoConfig.controller');
 const { handleGetSsoConfig, handleSetSsoStatus, handleDeleteSsoConfig } = require('../controllers/ssoAdmin.controller');
 const {
@@ -15,6 +16,7 @@ const {
   handleCreateUser, handleUpdateUser, handleDeleteUser,
 } = require('../controllers/ssoUsers.controller');
 const { getFlags, updateFlag }  = require('../controllers/featureFlag.controller');
+const { handleGetEntraClaims, handleGetConsentUrl, handleConnectorCallback } = require('../controllers/entraConnector.controller');
 const { domainCheckLimiter, samlCallbackLimiter } = require('../middlewares/rateLimiter');
 const { requireAdminKey } = require('../middlewares/adminAuth.middleware');
 const { requireAdminKeyOrPermission, requireUser } = require('../middlewares/userAuth.middleware');
@@ -50,6 +52,10 @@ router.post('/test-connection', requireAdminKeyOrPermission('my_services:editabl
 // after the Azure popup returns. No admin key — single-use sessionRef is the credential.
 router.post('/test-connection/oidc/callback', oidcTestCallbackController);
 
+// SAML test popup: parent window posts { sessionRef } after the popup closes.
+// No admin key — single-use sessionRef is the credential (same model as the OIDC callback).
+router.post('/test-connection/saml/result', handleSamlTestResult);
+
 // Save & activate SSO configuration with optional JIT mappings
 // Protected: admin key or editable access to My Services
 router.post('/sso/save', requireAdminKeyOrPermission('my_services:editable'), handleSaveSsoConfig);
@@ -65,6 +71,17 @@ router.patch('/sso/config/:company_id/status', requireAdminKeyOrPermission('my_s
 // Delete SSO configuration (integration + OIDC/SAML + JIT mappings)
 // Protected: admin key or editable access to My Services
 router.delete('/sso/config/:company_id', requireAdminKeyOrPermission('my_services:editable'), handleDeleteSsoConfig);
+
+// Claim names, app roles and assigned groups of the customer's SSO app, read
+// from Microsoft Graph with the ZDNA connector app. Feeds the live checks on
+// role mappings. Protected: admin key or editable access to My Services
+router.post('/sso/entra-claims', requireAdminKeyOrPermission('my_services:editable'), handleGetEntraClaims);
+
+// Admin consent link for the ZDNA connector app in the customer's tenant
+router.get('/sso/entra-connector/consent-url', requireAdminKeyOrPermission('my_services:editable'), handleGetConsentUrl);
+
+// Entra returns here after the consent screen; answers with a plain "you can close this window" page
+router.get('/entra-connector/callback', handleConnectorCallback);
 
 // Domain check — entry point for both SAML and OIDC flows
 // Rate limited to 10 req/IP/min to prevent domain enumeration

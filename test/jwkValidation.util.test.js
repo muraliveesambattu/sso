@@ -80,4 +80,70 @@ describe('jwkValidation.util', () => {
       code: 'JWT_VERIFICATION_FAILED',
     });
   });
+
+  // ==========================================
+  // NEW ADDITIONS FOR >90% CODE COVERAGE
+  // ==========================================
+
+  test('rejects when JWKS fetch returns non-200 HTTP status', async () => {
+    mockJwks({ error: 'Not Found' }, 404);
+    const token = makeToken({ alg: 'RS256', kid: 'kid-1' }, { sub: 'user-1' });
+
+    await expect(verifyJwtSignature(token, 'tenant-1')).rejects.toThrow(/JWKS fetch failed: HTTP 404/);
+  });
+
+  test('rejects when JWKS response is invalid JSON', async () => {
+    httpsGetSpy.mockImplementation((url, options, callback) => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      callback(res);
+      process.nextTick(() => {
+        res.emit('data', 'invalid-json-response{');
+        res.emit('end');
+      });
+      return { on: jest.fn().mockReturnThis() };
+    });
+
+    const token = makeToken({ alg: 'RS256', kid: 'kid-1' }, { sub: 'user-1' });
+
+    await expect(verifyJwtSignature(token, 'tenant-1')).rejects.toThrow(/Failed to parse JWKS response/);
+  });
+
+  test('rejects when JWKS request encounters a network error', async () => {
+    httpsGetSpy.mockImplementation(() => {
+      const req = new EventEmitter();
+      process.nextTick(() => req.emit('error', new Error('ECONNRESET')));
+      return req;
+    });
+
+    const token = makeToken({ alg: 'RS256', kid: 'kid-1' }, { sub: 'user-1' });
+
+    await expect(verifyJwtSignature(token, 'tenant-1')).rejects.toThrow(/JWKS network error: ECONNRESET/);
+  });
+
+  test('rejects and destroys request when JWKS request times out', async () => {
+    const destroyMock = jest.fn();
+    httpsGetSpy.mockImplementation(() => {
+      const req = new EventEmitter();
+      req.destroy = destroyMock;
+      process.nextTick(() => req.emit('timeout'));
+      return req;
+    });
+
+    const token = makeToken({ alg: 'RS256', kid: 'kid-1' }, { sub: 'user-1' });
+
+    await expect(verifyJwtSignature(token, 'tenant-1')).rejects.toThrow(/JWKS fetch timed out/);
+    expect(destroyMock).toHaveBeenCalled();
+  });
+
+  test('rejects when JWT signature does not match payload', async () => {
+    mockJwks({ keys: [{ ...jwk, kid: 'kid-1' }] });
+    const encodedHeader = b64url({ alg: 'RS256', kid: 'kid-1' });
+    const encodedPayload1 = b64url({ sub: 'user-1' });
+    const encodedPayload2 = b64url({ sub: 'user-tampered' });
+    const signature = crypto.sign('RSA-SHA256', Buffer.from(`${encodedHeader}.${encodedPayload1}`), keyPair.privateKey);
+    const mismatchedToken = `${encodedHeader}.${encodedPayload2}.${signature.toString('base64url')}`;
+
+    await expect(verifyJwtSignature(mismatchedToken, 'tenant-1')).rejects.toThrow(/JWT signature verification failed/);
+  });
 });

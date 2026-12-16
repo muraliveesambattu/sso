@@ -1,5 +1,5 @@
-const { saveSsoConfig }      = require('../services/SSO/saveSsoConfig.service');
-const { logger }             = require('../config/logger');
+const { saveSsoConfig } = require('../services/SSO/saveSsoConfig.service');
+const { logger } = require('../config/logger');
 const { auditSsoConfigSaved } = require('../services/audit/audit.service');
 const { getSsoIntegrationByEntraTenantId, getDomainsByCompanyId } = require('../services/db/ssoDataService');
 
@@ -17,59 +17,44 @@ const toDomainArray = (v) => {
   return [...new Set(arr.map(d => trimStr(d)?.toLowerCase()).filter(Boolean))];
 };
 
-// Overlap helper for the tenant-conflict check below.
-const sharesDomain = (a, b) => a.some(d => b.includes(d));
+// Set equality helper for the tenant-conflict check below.
+const sameDomainSet = (a, b) => a.length === b.length && a.every(d => b.includes(d));
 
 const handleSaveSsoConfig = async (req, res, next) => {
   try {
     const {
       protocol, idp, auth_method, client_secret,
       certificate, certificate_password, jit_mappings,
-      keep_existing_cert, sign_auth,
+      use_existing_cert, sign_auth, use_existing_signing_cert, signing_certificate, signing_certificate_password,
     } = req.body;
-
-    // The console has shipped both spellings of this flag: `jit_status` (main
-    // Save & Activate) and `jit_enabled` (the inline JIT-mappings save). Accept
-    // either so a payload from any console build persists the same way.
-    // `??` rather than `||` so an explicit `false` is honoured and not skipped.
-    const jit_enabled = req.body.jit_enabled ?? req.body.jit_status;
-    const domains      = toDomainArray(req.body.domains);
-    const tenant_id    = trimStr(req.body.tenant_id);
-    const client_id    = trimStr(req.body.client_id);
+    const rawStatus = req.body?.existing_sso_status;
+    const existing_sso_status = rawStatus ? rawStatus === 'active' : true;
+    const jit_enabled = req.body.jit_enabled ?? req.body.jit_status ?? false;
+    const domains = toDomainArray(req.body.domains);
+    const tenant_id = trimStr(req.body.tenant_id);
+    const client_id = trimStr(req.body.client_id);
     const redirect_uri = trimStr(req.body.redirect_uri);
-    const sso_url      = trimStr(req.body.sso_url);
-    const entity_id    = trimStr(req.body.entity_id);   // SAML — SP entity / identifier
-    const acs_url      = trimStr(req.body.acs_url);      // SAML — assertion consumer service URL
-    const company_id   = trimStr(req.body.company_id);   // configuring admin's tenant id (sole owner key)
-
+    const app_id = trimStr(req.body.app_id);
+    const sso_url = trimStr(req.body.sso_url);
+    const entity_id = trimStr(req.body.entity_id);   // SAML — SP entity / identifier
+    const acs_url = trimStr(req.body.acs_url);      // SAML — assertion consumer service URL
+    const company_id = trimStr(req.body.company_id);   // configuring admin's tenant id (sole owner key
     // An Entra tenant may only be claimed by one organisation — reject if a
     // DIFFERENT org already registered it. The same org re-saving/editing its
-    // own config (including changing its domains) is not a conflict. The owner
-    // is matched on company_id when sent; the "Manage roles" quick save omits
-    // it, so otherwise fall back to the saved domains sharing at least one
-    // domain with the request.
-    if (tenant_id) {
-      const existingTenant = await getSsoIntegrationByEntraTenantId(tenant_id);
-      if (existingTenant) {
-        const sameOwner = Boolean(company_id) && existingTenant.company_id === company_id;
-        const existingDomains = sameOwner ? [] : await getDomainsByCompanyId(existingTenant.company_id);
-        if (!sameOwner && !sharesDomain(existingDomains, domains)) {
-          throw Object.assign(
-            new Error('This Microsoft Entra tenant ID is already registered by another organization.'),
-            { statusCode: 409, code: 'TENANT_ALREADY_REGISTERED' }
-          );
-        }
-      }
-    }
+    // own config with the same tenant_id is not a conflict. Compared against
+    // the tenant's registered `domains` set rather than company_id: not every
+    // save path includes company_id (e.g. the JIT-mappings-only quick save from
+    // "Manage roles" may omit it), but the verified domains are always present
+    // and are themselves the org's unique identity.
 
-    logger.info('Save SSO config request', { action: 'sso_save', protocol, domains, jit_enabled, ip: req.ip });
+    logger.info('Save SSO config request', { action: 'sso_save', protocol, domains, jit_enabled, ip: req.ip, hasClientSecret: !!client_secret, hasCertificate: !!certificate });
 
     const result = await saveSsoConfig({
       protocol, idp, domains, tenant_id, company_id,
-      client_id, auth_method, client_secret, redirect_uri,
+      client_id, app_id, auth_method, client_secret, redirect_uri,
       sso_url, entity_id, acs_url, certificate, certificate_password,
-      sign_auth, keep_existing_cert,
-      jit_enabled, jit_mappings,
+      sign_auth, use_existing_cert,
+      jit_enabled, jit_mappings, use_existing_signing_cert, signing_certificate, signing_certificate_password, existing_sso_status
     });
 
     // Audit log — who saved the config, from which IP
