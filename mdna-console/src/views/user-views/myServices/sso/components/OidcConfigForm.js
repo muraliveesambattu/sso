@@ -9,6 +9,16 @@ import PropTypes from 'prop-types';
 
 const { Option } = Select;
 const fieldLabel = { fontSize: 13, fontWeight: 400, color: '#595959' };
+// Styled to resemble the browser's native file-select button (the native input
+// is hidden so its "No file chosen" text never shows).
+const chooseFileBtnStyle = {
+  background: '#f0f0f0',
+  border: '1px solid #b0b0b0',
+  borderRadius: 4,
+  color: '#1a1a2e',
+  boxShadow: 'none',
+  fontWeight: 400,
+};
 const sectionHeaderStyle = {
   fontSize: 14,
   fontWeight: 600,
@@ -176,6 +186,7 @@ const OidcConfigForm = ({
                 <Button
                   id="certificate_choose_btn"
                   size="small"
+                  style={chooseFileBtnStyle}
                   onClick={() => certInputRef.current?.click()}
                 >
                   {hasExistingCert ? 'Replace Certificate' : 'Choose File'}

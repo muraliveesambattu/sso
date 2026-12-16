@@ -8,6 +8,16 @@ import TestConnectionPanel from './TestConnectionPanel';
 
 const fieldLabel = { fontSize: 13, fontWeight: 400, color: '#595959' };
 const readOnlyStyle = { background: '#f5f5f5', borderColor: '#d9d9d9', color: '#1a1a2e', borderRadius: 6 };
+// Styled to resemble the browser's native file-select button (the native input
+// is hidden so its "No file chosen" text never shows).
+const chooseFileBtnStyle = {
+  background: '#f0f0f0',
+  border: '1px solid #b0b0b0',
+  borderRadius: 4,
+  color: '#1a1a2e',
+  boxShadow: 'none',
+  fontWeight: 400,
+};
 
 const sectionHeaderStyle = {
   fontSize: 13,
@@ -196,6 +206,7 @@ const SamlConfigForm = ({
         <Button
           id="saml_cert_choose_btn"
           size="small"
+          style={chooseFileBtnStyle}
           onClick={() => certInputRef.current?.click()}
         >
           {hasExistingCert ? 'Replace Certificate' : 'Choose File'}
@@ -269,6 +280,7 @@ const SamlConfigForm = ({
               <Button
                 id="saml_signing_cert_choose_btn"
                 size="small"
+                style={chooseFileBtnStyle}
                 onClick={() => signingCertInputRef.current?.click()}
               >
                 {hasExistingSigningCert ? 'Replace Certificate' : 'Choose File'}
