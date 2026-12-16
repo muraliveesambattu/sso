@@ -16,6 +16,14 @@ const SamlConfiguration = sequelize.define('SamlConfiguration', {
     type: DataTypes.STRING(512),
     allowNull: false,
   },
+  app_id: {
+    type: DataTypes.STRING(128),
+    allowNull: true,
+  },
+  client_secret_enc: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+  },
   acs_url: {
     type: DataTypes.STRING(512),
     allowNull: false,
