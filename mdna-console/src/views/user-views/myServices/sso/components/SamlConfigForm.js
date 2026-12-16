@@ -37,7 +37,94 @@ const copyHintStyle = {
   display: 'block',
 };
 
+// Edit-mode certificate cards: a grey group label above a white rounded card.
+const certGroupLabelStyle = { fontSize: 12, color: '#8c8c8c', marginTop: 6, marginBottom: 6, display: 'block' };
+const certCardStyle = { background: '#fff', border: '1px solid #e8e8e8', borderRadius: 8, padding: '14px 16px', marginBottom: 12, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)' };
+const certValueStyle = { marginLeft: 8, fontSize: 13, color: '#1a1a2e' };
+const certHelperStyle = { fontSize: 12, color: '#8c8c8c', marginTop: 8, marginBottom: 0 };
+
 const RequiredMark = () => <span style={{ color: '#ff4d4f' }}>{' *'}</span>;  // fix: ambiguous spacing (S6772)
+
+// Certificate file field. In edit mode the saved certificate and any newly
+// chosen replacement are shown as separate labelled cards ("Saved certificate"
+// / "New file selected"); the native "No file chosen" text is never shown.
+const CertFileField = ({
+  label, hasExisting, savedName, newName, helperText,
+  inputRef, inputId, btnId, accept, name, validator, onPick,
+}) => {
+  const labelNode = <div style={{ ...fieldLabel, marginBottom: 10 }}>{label}</div>;
+  const picker = (id) => (
+    <Button size="small" id={id} style={chooseFileBtnStyle} onClick={() => inputRef.current?.click()}>
+      Choose File
+    </Button>
+  );
+  return (
+    <>
+      <Form.Item
+        name={name}
+        valuePropName="file"
+        getValueFromEvent={(e) => e?.target?.files?.[0]}
+        rules={[{ validator }]}
+        style={{ marginBottom: 0 }}
+      >
+        {/* Native picker hidden; a custom button drives it. */}
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="file"
+          accept={accept}
+          style={{ display: 'none' }}
+          onChange={onPick}
+        />
+      </Form.Item>
+
+      {hasExisting ? (
+        <>
+          <span style={certGroupLabelStyle}>Saved certificate</span>
+          <div style={certCardStyle}>
+            {labelNode}
+            {picker(btnId)}
+            <span style={certValueStyle}>{savedName || 'Configured'}</span>
+            <div style={certHelperStyle}>{helperText}</div>
+          </div>
+
+          {newName && (
+            <>
+              <span style={certGroupLabelStyle}>New file selected</span>
+              <div style={certCardStyle}>
+                {labelNode}
+                {picker(`${btnId}_new`)}
+                <span style={certValueStyle}>{newName}</span>
+                <div style={certHelperStyle}>{helperText}</div>
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        <div style={{ marginTop: 4, marginBottom: 16 }}>
+          {labelNode}
+          {picker(btnId)}
+          {newName && <span style={certValueStyle}>{newName}</span>}
+        </div>
+      )}
+    </>
+  );
+};
+
+CertFileField.propTypes = {
+  label: PropTypes.node.isRequired,
+  hasExisting: PropTypes.bool,
+  savedName: PropTypes.string,
+  newName: PropTypes.string,
+  helperText: PropTypes.string,
+  inputRef: PropTypes.shape({ current: PropTypes.any }).isRequired,
+  inputId: PropTypes.string.isRequired,
+  btnId: PropTypes.string.isRequired,
+  accept: PropTypes.string.isRequired,
+  name: PropTypes.string.isRequired,
+  validator: PropTypes.func.isRequired,
+  onPick: PropTypes.func.isRequired,
+};
 
 const SamlConfigForm = ({
   signAuthn,
@@ -165,62 +252,35 @@ const SamlConfigForm = ({
         <Input placeholder="contoso.com, subsidiary.com" />
       </Form.Item>
 
-      <Form.Item
+      <CertFileField
         label={
-          <span id="saml-cert-label" style={fieldLabel}>
+          <span id="saml-cert-label">
             Entra Signing Certificate (.cer / .cert / .pem){!hasExistingCert && <RequiredMark />}
             <Tooltip title="Download the Base64 certificate from Entra Enterprise Application → Single sign-on → SAML Signing Certificate → Download (Certificate Base64).">
               <InfoCircleOutlined style={{ color: '#0073E6', fontSize: 13, marginLeft: 6, cursor: 'pointer' }} />
             </Tooltip>
           </span>
         }
+        hasExisting={hasExistingCert}
+        savedName={existingCertName}
+        newName={certFileName}
+        helperText="Certificate already configured. Upload a new certificate only if replacement is required."
+        inputRef={certInputRef}
+        inputId="saml_cert_file_input"
+        btnId="saml_cert_choose_btn"
+        accept=".crt,.cert,.pem,.cer"
         name="saml_cert"
-        valuePropName="file"
-        getValueFromEvent={(e) => e?.target?.files?.[0]}
-        rules={[{
-          validator: async (_, file) => {
-            // Edit mode keeps the saved cert via the '__existing__' sentinel.
-            if (file === '__existing__') return;
-            if (!file && !hasExistingCert) throw new Error('Certificate is required');
-            if (file) await validatePemOrDerCertFile(file);
-          }
-        }]}
-        style={{ marginBottom: 4 }}
-      >
-        {/* Native picker hidden; a custom button drives it to avoid the
-            browser's misleading "No file chosen" text in edit mode. */}
-        <input
-          ref={certInputRef}
-          id="saml_cert_file_input"
-          type="file"
-          accept=".crt,.cert,.pem,.cer"
-          style={{ display: 'none' }}
-          onChange={(e) => {
-            setCertFileName(e?.target?.files?.[0]?.name || '');
-            onFileChange('saml_cert', e);
-          }}
-        />
-      </Form.Item>
-
-      <div style={{ marginBottom: 16 }}>
-        <Button
-          id="saml_cert_choose_btn"
-          size="small"
-          style={chooseFileBtnStyle}
-          onClick={() => certInputRef.current?.click()}
-        >
-          {hasExistingCert ? 'Replace Certificate' : 'Choose File'}
-        </Button>
-        {certFileName ? (
-          <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{certFileName}</span>
-        ) : hasExistingCert ? (
-          <span style={{ fontSize: 12, color: '#595959', display: 'block', marginTop: 4 }}>
-            {existingCertName
-              ? <>Current: <strong style={{ color: '#1a1a2e' }}>{existingCertName}</strong> — upload a new file only to replace it.</>
-              : 'Certificate already configured. Upload a new certificate only if replacement is required.'}
-          </span>
-        ) : null}
-      </div>
+        validator={async (_, file) => {
+          // Edit mode keeps the saved cert via the '__existing__' sentinel.
+          if (file === '__existing__') return;
+          if (!file && !hasExistingCert) throw new Error('Certificate is required');
+          if (file) await validatePemOrDerCertFile(file);
+        }}
+        onPick={(e) => {
+          setCertFileName(e?.target?.files?.[0]?.name || '');
+          onFileChange('saml_cert', e);
+        }}
+      />
 
       <Form.Item
         name="sign_auth"
@@ -240,61 +300,35 @@ const SamlConfigForm = ({
       {signAuthn && (                                          // fix: removed stray }) (S6766)
         <Row gutter={16}>
           <Col span={12}>
-            <Form.Item
+            <CertFileField
               label={
-                <span id="saml-signing-cert-label" style={fieldLabel}>
+                <span id="saml-signing-cert-label">
                   Signing Certificate (.pfx / .p12){!hasExistingSigningCert && <RequiredMark />}
                   <Tooltip title="Upload the PKCS#12 (.pfx or .p12) certificate used to sign AuthnRequests sent to Entra.">
                     <InfoCircleOutlined style={{ color: '#0073E6', fontSize: 13, marginLeft: 6, cursor: 'pointer' }} />
                   </Tooltip>
                 </span>
               }
+              hasExisting={hasExistingSigningCert}
+              savedName={existingSigningCertName}
+              newName={signingCertFileName}
+              helperText="Signing certificate already configured. Upload a new certificate only if replacement is required."
+              inputRef={signingCertInputRef}
+              inputId="saml_signing_cert_file_input"
+              btnId="saml_signing_cert_choose_btn"
+              accept=".pfx,.p12"
               name="saml_signing_cert"
-              valuePropName="file"
-              getValueFromEvent={(e) => e?.target?.files?.[0]}
-              rules={[{
-                validator: async (_, file) => {
-                  // Edit mode keeps the saved signing cert via '__existing__'.
-                  if (file === '__existing__') return;
-                  if (!file && !hasExistingSigningCert) throw new Error('Signing certificate is required');
-                  if (file) await validatePkcs12File(file);
-                }
-              }]}
-              style={{ marginBottom: 4 }}
-            >
-              {/* Native picker hidden; custom button avoids "No file chosen". */}
-              <input
-                ref={signingCertInputRef}
-                id="saml_signing_cert_file_input"
-                type="file"
-                accept=".pfx,.p12"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  setSigningCertFileName(e?.target?.files?.[0]?.name || '');
-                  onFileChange('saml_signing_cert', e);
-                }}
-              />
-            </Form.Item>
-
-            <div style={{ marginBottom: 16 }}>
-              <Button
-                id="saml_signing_cert_choose_btn"
-                size="small"
-                style={chooseFileBtnStyle}
-                onClick={() => signingCertInputRef.current?.click()}
-              >
-                {hasExistingSigningCert ? 'Replace Certificate' : 'Choose File'}
-              </Button>
-              {signingCertFileName ? (
-                <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{signingCertFileName}</span>
-              ) : hasExistingSigningCert ? (
-                <span style={{ fontSize: 12, color: '#595959', display: 'block', marginTop: 4 }}>
-                  {existingSigningCertName
-                    ? <>Current: <strong style={{ color: '#1a1a2e' }}>{existingSigningCertName}</strong> — upload a new file only to replace it.</>
-                    : 'Signing certificate already configured. Upload a new certificate only if replacement is required.'}
-                </span>
-              ) : null}
-            </div>
+              validator={async (_, file) => {
+                // Edit mode keeps the saved signing cert via '__existing__'.
+                if (file === '__existing__') return;
+                if (!file && !hasExistingSigningCert) throw new Error('Signing certificate is required');
+                if (file) await validatePkcs12File(file);
+              }}
+              onPick={(e) => {
+                setSigningCertFileName(e?.target?.files?.[0]?.name || '');
+                onFileChange('saml_signing_cert', e);
+              }}
+            />
           </Col>
           <Col span={12}>
             <Form.Item
