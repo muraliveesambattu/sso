@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Form, Input, Select, Row, Col, Tooltip } from 'antd';
+import React, { useState, useRef } from 'react';
+import { Form, Input, Select, Row, Col, Tooltip, Button } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import { validateUUID, validateDomains, validatePkcs12File, validateClientSecret } from '../../../../../utils/sso-integration-field-validator';
 import { REDIRECT_URI } from '../../../../../constants/SsoConstants';
@@ -9,9 +9,28 @@ import PropTypes from 'prop-types';
 
 const { Option } = Select;
 const fieldLabel = { fontSize: 13, fontWeight: 400, color: '#595959' };
+const sectionHeaderStyle = {
+  fontSize: 14,
+  fontWeight: 600,
+  color: '#1a1a2e',
+  marginBottom: 10,
+  marginTop: 4,
+  paddingBottom: 6,
+  borderBottom: '1px solid #f0f0f0',
+  display: 'block',
+};
+
+const copyHintStyle = {
+  fontSize: 12,
+  color: '#8c8c8c',
+  marginBottom: 14,
+  display: 'block',
+};
 
 const OidcConfigForm = ({
   authMethod,
+  hasExistingCert,
+  isReplacingCert,
   onAuthMethodChange,
   onFileChange,
   isTestReady,
@@ -20,7 +39,9 @@ const OidcConfigForm = ({
   onTest,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [certFileName, setCertFileName] = useState('');
   const redirectInputRef = React.useRef(null);
+  const certInputRef = useRef(null);
   const handleCopy = () => {
     const val = redirectInputRef.current?.input?.value || REDIRECT_URI;
     navigator.clipboard.writeText(val);
@@ -29,6 +50,13 @@ const OidcConfigForm = ({
   };
   return (
     <>
+      <span style={sectionHeaderStyle}>
+        Zebra DNA Configuration Values
+      </span>
+
+      <span style={copyHintStyle}>
+        Copy the Redirect URL below and configure it in your Microsoft Entra Application Registration.
+      </span>
       <Form.Item
         label={<span style={fieldLabel}>Redirect URL</span>}
         name="redirect_uri"
@@ -68,7 +96,7 @@ const OidcConfigForm = ({
         <Col span={12}>
           <Form.Item
             label={<span style={fieldLabel}>Client ID (Application ID) <span style={{ color: '#ff4d4f' }}> *</span>
-</span>}
+            </span>}
             name="client_id"
             rules={[{ validator: validateUUID('Client ID') }]}
             style={{ marginBottom: 16 }}
@@ -79,7 +107,7 @@ const OidcConfigForm = ({
       </Row >
       <Form.Item
         label={<span style={fieldLabel}>Authentication Method <span style={{ color: '#ff4d4f' }}> *</span>
-</span>}
+        </span>}
         name="auth_method"
         rules={[{ required: true, message: 'Select auth method' }]}
         style={{ marginBottom: 16 }}
@@ -93,7 +121,7 @@ const OidcConfigForm = ({
       {
         authMethod === 'secret' && (
           <Form.Item
-            label={<span id="client-secret-label" style={fieldLabel}>Client Secret *</span>}
+            label={<span id="client-secret-label" style={fieldLabel}>Client Secret<span style={{ color: '#ff4d4f' }}> *</span></span>}
             name="client_secret"
             rules={[{ validator: validateClientSecret }]}
             style={{ marginBottom: 16 }}
@@ -110,42 +138,94 @@ const OidcConfigForm = ({
                 label={
                   <span id="certificate-label" style={fieldLabel}>
                     Upload Certificate (.pfx/.p12){' '}
-                    <span id="certificate-required-asterisk" style={{ color: '#ff4d4f', background: "white !important" }}> *</span>
+                    {!hasExistingCert && (
+                      <span id="certificate-required-asterisk" style={{ color: '#ff4d4f', background: "white !important" }}> *</span>
+                    )}
                   </span>
                 }
                 name="certificate"
                 valuePropName="file"
                 getValueFromEvent={(e) => e?.target?.files?.[0]}
-                rules={[
-                  {
-                    validator: async (_, file) => {
-                      if (!file) {
-                        throw new Error('Certificate is required');
-                      }
-                      await validatePkcs12File(file);
-                    }
+                rules={[{
+                  validator: async (_, file) => {
+                    if (!file && !hasExistingCert) throw new Error('Certificate is required');
+                    if (file) await validatePkcs12File(file);
                   }
-                ]}
-                style={{ marginBottom: 16 }}
+                }]}
+                style={{ marginBottom: 4 }}
               >
+                {/* Native picker kept in the DOM (hidden) so the Form wiring is
+                    unchanged; a custom button drives it to avoid the browser's
+                    misleading "No file chosen" text in edit mode. */}
                 <input
+                  ref={certInputRef}
                   id="certificate-file-input"
                   type="file"
                   accept=".pfx,.p12"
-                  style={{ width: '100%', padding: '4px 0' }}
-                  onChange={(e) => onFileChange('certificate', e)}
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    setCertFileName(e?.target?.files?.[0]?.name || '');
+                    onFileChange('certificate', e);
+                  }}
                 />
               </Form.Item>
+
+              <div style={{ marginBottom: 16 }}>
+                <Button
+                  id="certificate_choose_btn"
+                  size="small"
+                  onClick={() => certInputRef.current?.click()}
+                >
+                  {hasExistingCert ? 'Replace Certificate' : 'Choose File'}
+                </Button>
+                {certFileName ? (
+                  <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{certFileName}</span>
+                ) : hasExistingCert ? (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      color: '#ff4d4f',
+                      display: 'block',
+                      marginTop: 4,
+                    }}
+                  >
+                    Certificate already configured. Upload a new certificate only if replacement is required.
+                  </span>
+                ) : null}
+              </div>
 
             </Col>
             <Col span={12}>
               <Form.Item
-                label={<span id="certificate-password-label" style={fieldLabel}>Certificate Password *</span>}
+                label={<span id="certificate-password-label" style={fieldLabel}>Certificate Password<span style={{ color: '#ff4d4f' }}> *</span></span>}
                 name="certificate_password"
-                rules={[{ required: true, message: 'Password required' }]}
+                rules={[{
+                  validator: async (_, value) => {
+                    if (
+                      (!hasExistingCert || isReplacingCert) &&
+                      !value
+                    ) {
+                      throw new Error('Password required');
+                    }
+                  }
+                }]}
                 style={{ marginBottom: 16 }}
               >
-                <Input.Password />
+                <Input.Password
+                  placeholder={
+                    hasExistingCert && !isReplacingCert
+                      ? 'Password stored securely'
+                      : 'Enter certificate password'
+                  }
+                  disabled={
+                    hasExistingCert &&
+                    !isReplacingCert
+                  }
+                  visibilityToggle={
+                    !hasExistingCert ||
+                    isReplacingCert
+                  }
+                />
               </Form.Item>
             </Col>
           </Row>
@@ -153,7 +233,7 @@ const OidcConfigForm = ({
       }
       <Form.Item
         label={<span style={fieldLabel}>Entra Verified Domains<span style={{ color: '#ff4d4f' }}> *</span>
-</span>}
+        </span>}
         name="entra_domain"
         rules={[{ validator: validateDomains }]}
         style={{ marginBottom: 16 }}
@@ -173,6 +253,8 @@ const OidcConfigForm = ({
 
 OidcConfigForm.propTypes = {
   authMethod: PropTypes.string,
+  hasExistingCert: PropTypes.bool,
+  isReplacingCert: PropTypes.bool,
   onAuthMethodChange: PropTypes.func.isRequired,
   onFileChange: PropTypes.func.isRequired,
   isTestReady: PropTypes.bool.isRequired,
