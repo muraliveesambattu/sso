@@ -149,15 +149,16 @@ const OidcConfigForm = ({
                 getValueFromEvent={(e) => e?.target?.files?.[0]}
                 rules={[{
                   validator: async (_, file) => {
+                    // Edit mode keeps the saved cert via the '__existing__' sentinel.
+                    if (file === '__existing__') return;
                     if (!file && !hasExistingCert) throw new Error('Certificate is required');
                     if (file) await validatePkcs12File(file);
                   }
                 }]}
                 style={{ marginBottom: 4 }}
               >
-                {/* Native picker kept in the DOM (hidden) so the Form wiring is
-                    unchanged; a custom button drives it to avoid the browser's
-                    misleading "No file chosen" text in edit mode. */}
+                {/* Native picker hidden; a custom button drives it to avoid the
+                    browser's misleading "No file chosen" text in edit mode. */}
                 <input
                   ref={certInputRef}
                   id="certificate-file-input"
@@ -182,14 +183,7 @@ const OidcConfigForm = ({
                 {certFileName ? (
                   <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{certFileName}</span>
                 ) : hasExistingCert ? (
-                  <span
-                    style={{
-                      fontSize: 12,
-                      color: '#595959',
-                      display: 'block',
-                      marginTop: 4,
-                    }}
-                  >
+                  <span style={{ fontSize: 12, color: '#595959', display: 'block', marginTop: 4 }}>
                     {existingCertName
                       ? <>Current: <strong style={{ color: '#1a1a2e' }}>{existingCertName}</strong> — upload a new file only to replace it.</>
                       : 'Certificate already configured. Upload a new certificate only if replacement is required.'}
@@ -200,7 +194,7 @@ const OidcConfigForm = ({
             </Col>
             <Col span={12}>
               <Form.Item
-                label={<span id="certificate-password-label" style={fieldLabel}>Certificate Password<span style={{ color: '#ff4d4f' }}> *</span></span>}
+                label={<span id="certificate-password-label" style={fieldLabel}>Certificate Password{!(hasExistingCert && !isReplacingCert) && <span style={{ color: '#ff4d4f' }}> *</span>}</span>}
                 name="certificate_password"
                 rules={[{
                   validator: async (_, value) => {
