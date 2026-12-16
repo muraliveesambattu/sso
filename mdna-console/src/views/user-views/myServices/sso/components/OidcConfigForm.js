@@ -41,7 +41,7 @@ const copyHintStyle = {
 const certGroupLabelStyle = { fontSize: 12, color: '#8c8c8c', marginTop: 6, marginBottom: 6, display: 'block' };
 const certCardStyle = { background: '#fff', border: '1px solid #e8e8e8', borderRadius: 8, padding: '14px 16px', marginBottom: 12, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)' };
 const certValueStyle = { marginLeft: 8, fontSize: 13, color: '#1a1a2e' };
-const certHelperStyle = { fontSize: 12, color: '#8c8c8c', marginTop: 8, marginBottom: 0 };
+const certHelperStyle = { fontSize: 12, color: '#ff4d4f', marginTop: 8, marginBottom: 0 };
 
 // Certificate file field. In edit mode the saved certificate and any newly
 // chosen replacement are shown as separate labelled cards ("Saved certificate"
@@ -58,7 +58,11 @@ const CertFileField = ({
   );
   return (
     <>
+      {/* Collapse the empty control row left by the display:none input
+          (antd gives .ant-form-item-control-input a min-height). */}
+      <style>{`.sso-cert-hidden-field .ant-form-item-control-input{min-height:0}`}</style>
       <Form.Item
+        className="sso-cert-hidden-field"
         name={name}
         valuePropName="file"
         getValueFromEvent={(e) => e?.target?.files?.[0]}
