@@ -39,7 +39,7 @@ const copyHintStyle = {
 
 // Edit-mode certificate cards: a grey group label above a white rounded card.
 const certGroupLabelStyle = { fontSize: 12, color: '#8c8c8c', marginTop: 6, marginBottom: 6, display: 'block' };
-const certCardStyle = { background: '#fff', border: '1px solid #e8e8e8', borderRadius: 8, padding: '14px 16px', marginBottom: 12, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)' };
+const certCardStyle = { background: '#fff', borderRadius: 8, padding: '14px 16px', marginBottom: 12, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)' };
 const certValueStyle = { marginLeft: 8, fontSize: 13, color: '#1a1a2e' };
 const certHelperStyle = { fontSize: 12, color: '#ff4d4f', marginTop: 8, marginBottom: 0 };
 
@@ -55,7 +55,7 @@ const CertFileField = ({
   const labelNode = <div style={{ ...fieldLabel, marginBottom: 10 }}>{label}</div>;
   const picker = (id) => (
     <Button size="small" id={id} style={chooseFileBtnStyle} onClick={() => inputRef.current?.click()}>
-      Choose File
+      Choose file
     </Button>
   );
   return (
