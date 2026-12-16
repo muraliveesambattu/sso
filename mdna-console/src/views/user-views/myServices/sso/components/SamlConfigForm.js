@@ -38,11 +38,15 @@ const SamlConfigForm = ({
   testResult,
   onTest,
   hasExistingCert = false,
+  hasExistingSigningCert = false,
+  isReplacingSigningCert = false,
 }) => {
   const [copiedAcs, setCopiedAcs]       = useState(false);
   const [copiedEntity, setCopiedEntity] = useState(false);
   const certInputRef                    = useRef(null);
   const [certFileName, setCertFileName] = useState('');
+  const signingCertInputRef             = useRef(null);
+  const [signingCertFileName, setSigningCertFileName] = useState('');
 
   return (
     <>
@@ -244,7 +248,7 @@ const SamlConfigForm = ({
             <Form.Item
               label={
                 <span id="saml-signing-cert-label" style={fieldLabel}>
-                  Signing Certificate (.pfx / .p12)<RequiredMark />
+                  Signing Certificate (.pfx / .p12){!hasExistingSigningCert && <RequiredMark />}
                   <Tooltip title="Upload the PKCS#12 (.pfx or .p12) certificate used to sign AuthnRequests sent to Entra.">
                     <InfoCircleOutlined style={{ color: '#0073E6', fontSize: 13, marginLeft: 6, cursor: 'pointer' }} />
                   </Tooltip>
@@ -255,36 +259,74 @@ const SamlConfigForm = ({
               getValueFromEvent={(e) => e?.target?.files?.[0]}
               rules={[{
                 validator: async (_, file) => {
-                  if (!file) throw new Error('Signing certificate is required');
+                  // Edit mode keeps the saved signing cert via '__existing__'.
+                  if (file === '__existing__') return;
+                  if (!file) {
+                    if (hasExistingSigningCert) return;
+                    throw new Error('Signing certificate is required');
+                  }
                   await validatePkcs12File(file);
                 }
               }]}
-              style={{ marginBottom: 16 }}
+              style={{ marginBottom: 4 }}
             >
+              {/* Native picker hidden; custom button avoids "No file chosen". */}
               <input
+                ref={signingCertInputRef}
                 id="saml_signing_cert_file_input"
                 type="file"
                 accept=".pfx,.p12"
-                style={{ width: '100%', padding: '4px 0' }}
-                onChange={(e) => onFileChange('saml_signing_cert', e)}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  setSigningCertFileName(e?.target?.files?.[0]?.name || '');
+                  onFileChange('saml_signing_cert', e);
+                }}
               />
             </Form.Item>
+
+            <div style={{ marginBottom: 16 }}>
+              <Button
+                id="saml_signing_cert_choose_btn"
+                size="small"
+                onClick={() => signingCertInputRef.current?.click()}
+              >
+                {hasExistingSigningCert ? 'Replace Certificate' : 'Choose File'}
+              </Button>
+              {signingCertFileName ? (
+                <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{signingCertFileName}</span>
+              ) : hasExistingSigningCert ? (
+                <div style={{ color: '#ff4d4f', fontSize: 12, marginTop: 4 }}>
+                  Certificate already configured. Upload a new certificate only if replacement is required.
+                </div>
+              ) : null}
+            </div>
           </Col>
           <Col span={12}>
             <Form.Item
               label={
                 <span style={fieldLabel}>
-                  Certificate Password<RequiredMark />
+                  Certificate Password{!(hasExistingSigningCert && !isReplacingSigningCert) && <RequiredMark />}
                   <Tooltip title="Enter the password used to protect the signing certificate (.pfx/.p12) file.">
                     <InfoCircleOutlined style={{ color: '#0073E6', fontSize: 13, marginLeft: 6, cursor: 'pointer' }} />
                   </Tooltip>
                 </span>
               }
               name="saml_signing_cert_password"
-              rules={[{ required: true, message: 'Password required' }]}
+              rules={[{
+                validator: async (_, value) => {
+                  // Keeping the existing signing cert → no need to re-enter.
+                  if ((!hasExistingSigningCert || isReplacingSigningCert) && !value) {
+                    throw new Error('Password required');
+                  }
+                }
+              }]}
               style={{ marginBottom: 16 }}
             >
-              <Input.Password />
+              <Input.Password
+                placeholder={hasExistingSigningCert && !isReplacingSigningCert ? 'Password stored securely' : undefined}
+                disabled={hasExistingSigningCert && !isReplacingSigningCert}
+                visibilityToggle={!hasExistingSigningCert || isReplacingSigningCert}
+              />
             </Form.Item>
           </Col>
         </Row>
@@ -312,6 +354,8 @@ SamlConfigForm.propTypes = {
     message: PropTypes.string,
   }),
   hasExistingCert: PropTypes.bool,
+  hasExistingSigningCert: PropTypes.bool,
+  isReplacingSigningCert: PropTypes.bool,
 };
 
 export default SamlConfigForm;
