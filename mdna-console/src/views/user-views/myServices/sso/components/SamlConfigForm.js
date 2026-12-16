@@ -39,7 +39,7 @@ const copyHintStyle = {
 
 // Edit-mode certificate cards: a grey group label above a white rounded card.
 const certGroupLabelStyle = { fontSize: 12, color: '#8c8c8c', marginTop: 6, marginBottom: 6, display: 'block' };
-const certCardStyle = { background: '#fff', borderRadius: 8, padding: '14px 16px', marginBottom: 12, boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)' };
+const certCardStyle = { marginBottom: 12 };
 const certValueStyle = { marginLeft: 8, fontSize: 13, color: '#1a1a2e' };
 const certHelperStyle = { fontSize: 12, color: '#ff4d4f', marginTop: 8, marginBottom: 0 };
 
