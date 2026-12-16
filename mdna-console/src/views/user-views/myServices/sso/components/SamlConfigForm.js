@@ -2,11 +2,11 @@ import PropTypes from 'prop-types';
 import React, { useState, useRef } from 'react';
 import { Form, Input, Row, Col, Tooltip, Checkbox, Button } from 'antd';
 import { CopyOutlined, InfoCircleOutlined } from '@ant-design/icons';
-import { validateDomains, validateSsoUrl, validatePemOrDerCertFile, validatePkcs12File } from '../../../../../utils/sso-integration-field-validator';
+import { validateDomains, validateSsoUrl, validatePemOrDerCertFile, validatePkcs12File, validateClientSecret } from '../../../../../utils/sso-integration-field-validator';
 import { SAML_ACS_URL, SAML_ENTITY_ID } from '../../../../../constants/SsoConstants';
 import TestConnectionPanel from './TestConnectionPanel';
 
-const fieldLabel    = { fontSize: 13, fontWeight: 400, color: '#595959' };
+const fieldLabel = { fontSize: 13, fontWeight: 400, color: '#595959' };
 const readOnlyStyle = { background: '#f5f5f5', borderColor: '#d9d9d9', color: '#1a1a2e', borderRadius: 6 };
 
 const sectionHeaderStyle = {
@@ -32,20 +32,20 @@ const RequiredMark = () => <span style={{ color: '#ff4d4f' }}>{' *'}</span>;  //
 const SamlConfigForm = ({
   signAuthn,
   onSignAuthnChange,
+  hasExistingCert,
+  isReplacingSigningCert,
+  hasExistingSigningCert,
   onFileChange,
   isTestReady,
   testLoading,
   testResult,
   onTest,
-  hasExistingCert = false,
-  hasExistingSigningCert = false,
-  isReplacingSigningCert = false,
 }) => {
-  const [copiedAcs, setCopiedAcs]       = useState(false);
+  const [copiedAcs, setCopiedAcs] = useState(false);
   const [copiedEntity, setCopiedEntity] = useState(false);
-  const certInputRef                    = useRef(null);
+  const certInputRef = useRef(null);
   const [certFileName, setCertFileName] = useState('');
-  const signingCertInputRef             = useRef(null);
+  const signingCertInputRef = useRef(null);
   const [signingCertFileName, setSigningCertFileName] = useState('');
 
   return (
@@ -124,7 +124,7 @@ const SamlConfigForm = ({
       <Form.Item
         label={
           <span style={fieldLabel}>
-            IdP SSO URL<RequiredMark />
+            Login URL<RequiredMark />
             <Tooltip title="Found in Entra Enterprise Application → Single sign-on → SAML Signing Certificate section. Copy the 'Login URL' value.">
               <InfoCircleOutlined style={{ color: '#0073E6', fontSize: 13, marginLeft: 6, cursor: 'pointer' }} />
             </Tooltip>
@@ -135,22 +135,6 @@ const SamlConfigForm = ({
         style={{ marginBottom: 16 }}
       >
         <Input placeholder="https://login.microsoftonline.com/{tenant-id}/saml2" />
-      </Form.Item>
-
-      <Form.Item
-        label={
-          <span style={fieldLabel}>
-            Application (Client) ID<RequiredMark />
-            <Tooltip title="Found in Entra Enterprise Application → Overview. Copy the 'Application (client) ID' value.">
-              <InfoCircleOutlined style={{ color: '#0073E6', fontSize: 13, marginLeft: 6, cursor: 'pointer' }} />
-            </Tooltip>
-          </span>
-        }
-        name="app_id"
-        rules={[{ required: true, message: 'Application ID is required' }]}
-        style={{ marginBottom: 16 }}
-      >
-        <Input placeholder="00000000-0000-0000-0000-000000000000" />
       </Form.Item>
 
       <Form.Item
@@ -183,20 +167,16 @@ const SamlConfigForm = ({
         getValueFromEvent={(e) => e?.target?.files?.[0]}
         rules={[{
           validator: async (_, file) => {
-            // In edit mode the saved cert is represented by the '__existing__'
-            // sentinel; keep it unless the user picks a replacement.
+            // Edit mode keeps the saved cert via the '__existing__' sentinel.
             if (file === '__existing__') return;
-            if (!file) {
-              if (hasExistingCert) return;
-              throw new Error('Certificate is required');
-            }
-            await validatePemOrDerCertFile(file);
+            if (!file && !hasExistingCert) throw new Error('Certificate is required');
+            if (file) await validatePemOrDerCertFile(file);
           }
         }]}
         style={{ marginBottom: 4 }}
       >
-        {/* Native picker kept in the DOM (hidden) so Form wiring is unchanged;
-            a custom button drives it to avoid the browser's "No file chosen". */}
+        {/* Native picker hidden; a custom button drives it to avoid the
+            browser's misleading "No file chosen" text in edit mode. */}
         <input
           ref={certInputRef}
           id="saml_cert_file_input"
@@ -221,9 +201,9 @@ const SamlConfigForm = ({
         {certFileName ? (
           <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{certFileName}</span>
         ) : hasExistingCert ? (
-          <div style={{ color: '#ff4d4f', fontSize: 12, marginTop: 4 }}>
+          <span style={{ fontSize: 12, color: '#ff4d4f', display: 'block', marginTop: 4 }}>
             Certificate already configured. Upload a new certificate only if replacement is required.
-          </div>
+          </span>
         ) : null}
       </div>
 
@@ -261,11 +241,8 @@ const SamlConfigForm = ({
                 validator: async (_, file) => {
                   // Edit mode keeps the saved signing cert via '__existing__'.
                   if (file === '__existing__') return;
-                  if (!file) {
-                    if (hasExistingSigningCert) return;
-                    throw new Error('Signing certificate is required');
-                  }
-                  await validatePkcs12File(file);
+                  if (!file && !hasExistingSigningCert) throw new Error('Signing certificate is required');
+                  if (file) await validatePkcs12File(file);
                 }
               }]}
               style={{ marginBottom: 4 }}
@@ -295,9 +272,9 @@ const SamlConfigForm = ({
               {signingCertFileName ? (
                 <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{signingCertFileName}</span>
               ) : hasExistingSigningCert ? (
-                <div style={{ color: '#ff4d4f', fontSize: 12, marginTop: 4 }}>
-                  Certificate already configured. Upload a new certificate only if replacement is required.
-                </div>
+                <span style={{ fontSize: 12, color: '#ff4d4f', display: 'block', marginTop: 4 }}>
+                  Signing certificate already configured. Upload a new certificate only if replacement is required.
+                </span>
               ) : null}
             </div>
           </Col>
@@ -312,20 +289,36 @@ const SamlConfigForm = ({
                 </span>
               }
               name="saml_signing_cert_password"
-              rules={[{
-                validator: async (_, value) => {
-                  // Keeping the existing signing cert → no need to re-enter.
-                  if ((!hasExistingSigningCert || isReplacingSigningCert) && !value) {
-                    throw new Error('Password required');
+              rules={[
+                {
+                  validator: async (_, value) => {
+                    if (
+                      (!hasExistingSigningCert ||
+                        isReplacingSigningCert) &&
+                      !value
+                    ) {
+                      throw new Error('Password required');
+                    }
                   }
                 }
-              }]}
+              ]}
               style={{ marginBottom: 16 }}
             >
               <Input.Password
-                placeholder={hasExistingSigningCert && !isReplacingSigningCert ? 'Password stored securely' : undefined}
-                disabled={hasExistingSigningCert && !isReplacingSigningCert}
-                visibilityToggle={!hasExistingSigningCert || isReplacingSigningCert}
+                placeholder={
+                  hasExistingSigningCert &&
+                    !isReplacingSigningCert
+                    ? 'Password stored securely'
+                    : 'Enter certificate password'
+                }
+                disabled={
+                  hasExistingSigningCert &&
+                  !isReplacingSigningCert
+                }
+                visibilityToggle={
+                  !hasExistingSigningCert ||
+                  isReplacingSigningCert
+                }
               />
             </Form.Item>
           </Col>
@@ -336,26 +329,26 @@ const SamlConfigForm = ({
         isTestReady={isTestReady}
         testLoading={testLoading}
         testResult={testResult}
-        onTest={onTest}
+        onTest={data => onTest(data)}
       />
     </>
   );
 };
 
 SamlConfigForm.propTypes = {
-  signAuthn:         PropTypes.bool.isRequired,
+  signAuthn: PropTypes.bool.isRequired,
+  hasExistingCert: PropTypes.bool,
+  isReplacingSigningCert: PropTypes.bool,
+  hasExistingSigningCert: PropTypes.bool,
   onSignAuthnChange: PropTypes.func.isRequired,
-  onFileChange:      PropTypes.func.isRequired,
-  isTestReady:       PropTypes.bool.isRequired,
-  testLoading:       PropTypes.bool.isRequired,
-  onTest:            PropTypes.func.isRequired,
+  onFileChange: PropTypes.func.isRequired,
+  isTestReady: PropTypes.bool.isRequired,
+  testLoading: PropTypes.bool.isRequired,
+  onTest: PropTypes.func.isRequired,
   testResult: PropTypes.shape({
-    status:  PropTypes.string,
+    status: PropTypes.string,
     message: PropTypes.string,
   }),
-  hasExistingCert: PropTypes.bool,
-  hasExistingSigningCert: PropTypes.bool,
-  isReplacingSigningCert: PropTypes.bool,
 };
 
 export default SamlConfigForm;
