@@ -246,7 +246,7 @@ const resolveEncryptedPrivateKey = (private_key_b64, keep_existing_cert, client_
 
 const upsertOidcConfig = async ({
   company_id, client_id, auth_method, client_secret, redirect_uri,
-  private_key_b64, client_cert_thumbprint, keep_existing_cert,
+  private_key_b64, client_cert_thumbprint, keep_existing_cert, certificate_name,
 }, tx) => {
   const needsExisting = client_secret === undefined || private_key_b64 === undefined || keep_existing_cert;
   const existingOidc = needsExisting
@@ -257,6 +257,12 @@ const upsertOidcConfig = async ({
   const { encryptedPrivateKey, resolvedThumbprint } = resolveEncryptedPrivateKey(
     private_key_b64, keep_existing_cert, client_cert_thumbprint, existingOidc, company_id,
   );
+  // Keep the stored filename when the cert itself is kept; otherwise take the
+  // newly uploaded name (null when there is no cert, e.g. secret/PKCE auth).
+  let resolvedCertName = private_key_b64 ? (certificate_name || null) : null;
+  if (!private_key_b64 && keep_existing_cert && existingOidc) {
+    resolvedCertName = existingOidc.certificate_name;
+  }
 
   await OidcConfiguration.upsert({
     company_id,
@@ -265,6 +271,7 @@ const upsertOidcConfig = async ({
     client_secret_enc: encryptedSecret,
     private_key_enc: encryptedPrivateKey,
     client_cert_thumbprint: resolvedThumbprint,
+    certificate_name: resolvedCertName,
     scope: defaults.OIDC_SCOPE,
     redirect_uri: redirect_uri || defaults.OIDC_REDIRECT_URI,
   }, { transaction: tx });
@@ -277,6 +284,7 @@ const upsertOidcConfig = async ({
 const upsertSamlConfig = async ({
   company_id, entity_id, sso_url, acs_url, certificate,
   cert_expiry, sign_auth, keep_existing_cert, keep_existing_signing_cert, sp_private_key_b64,
+  certificate_name, signing_certificate_name,
 }, tx) => {
   logger.debug('[POSTGRES] upsertSamlConfig', {
     companyIdMasked: maskInput(String(company_id)),
@@ -285,10 +293,12 @@ const upsertSamlConfig = async ({
   });
 
   let resolvedCert = certificate ? encrypt(certificate) : null;
+  let resolvedCertName = certificate ? (certificate_name || null) : null;
   if (keep_existing_cert && !certificate) {
     const existingSaml = await SamlConfiguration.findOne({ where: { company_id }, transaction: tx });
     if (existingSaml) {
       resolvedCert = existingSaml.certificate;
+      resolvedCertName = existingSaml.certificate_name;
       logger.debug('[POSTGRES] Reusing existing SAML cert', { companyIdMasked: maskInput(String(company_id)) });
     } else {
       logger.debug('[POSTGRES] keep_existing_cert=true but no existing SAML row found', { companyIdMasked: maskInput(String(company_id)) });
@@ -301,11 +311,15 @@ const upsertSamlConfig = async ({
   });
 
   let resolvedPrivateKey = sp_private_key_b64 ? encrypt(sp_private_key_b64) : null;
+  let resolvedSigningName = sp_private_key_b64 ? (signing_certificate_name || null) : null;
   if (keep_existing_signing_cert && !sp_private_key_b64) {
     const existingSaml = await SamlConfiguration.findOne({ where: { company_id }, transaction: tx });
-    if (existingSaml?.sp_private_key_enc) resolvedPrivateKey = existingSaml.sp_private_key_enc;
+    if (existingSaml?.sp_private_key_enc) {
+      resolvedPrivateKey = existingSaml.sp_private_key_enc;
+      resolvedSigningName = existingSaml.signing_certificate_name;
+    }
   }
-  if (!sign_auth) resolvedPrivateKey = null;
+  if (!sign_auth) { resolvedPrivateKey = null; resolvedSigningName = null; }
 
   await SamlConfiguration.upsert({
     company_id,
@@ -313,9 +327,11 @@ const upsertSamlConfig = async ({
     sso_url,
     acs_url: acs_url || defaults.SAML_ACS_URL,
     certificate: resolvedCert,
+    certificate_name: resolvedCertName,
     cert_expiry: cert_expiry || null,
     sign_authn_request: sign_auth || false,
     sp_private_key_enc: resolvedPrivateKey,
+    signing_certificate_name: resolvedSigningName,
   }, { transaction: tx });
 
   logger.debug('[POSTGRES] saml_configurations upserted', {
@@ -349,9 +365,9 @@ const replaceJitMappings = async (company_id, jit_enabled, jit_mappings, tx) => 
 const saveSsoConfig = async ({
   company_id, protocol, idp, domains, tenant_id, entra_tenant_id,
   client_id, auth_method, client_secret, redirect_uri,
-  sso_url, entity_id, acs_url, certificate, cert_expiry,
+  sso_url, entity_id, acs_url, certificate, cert_expiry, certificate_name,
   sign_auth, private_key_b64, client_cert_thumbprint, keep_existing_cert,
-  jit_enabled, jit_mappings, keep_existing_signing_cert, sp_private_key_b64, existing_sso_status,
+  jit_enabled, jit_mappings, keep_existing_signing_cert, sp_private_key_b64, signing_certificate_name, existing_sso_status,
 }) => {
   const domainList = (Array.isArray(domains) ? domains : [domains])
     .map(d => String(d).toLowerCase());
@@ -379,7 +395,7 @@ const saveSsoConfig = async ({
     if (protocol === 'oidc') {
       await upsertOidcConfig({
         company_id, client_id, auth_method, client_secret, redirect_uri,
-        private_key_b64, client_cert_thumbprint, keep_existing_cert,
+        private_key_b64, client_cert_thumbprint, keep_existing_cert, certificate_name,
       }, tx);
     }
     if (protocol === 'saml') {
@@ -390,6 +406,7 @@ const saveSsoConfig = async ({
       await upsertSamlConfig({
         company_id, entity_id, sso_url, acs_url, certificate, cert_expiry,
         sign_auth, keep_existing_cert, keep_existing_signing_cert, sp_private_key_b64,
+        certificate_name, signing_certificate_name,
       }, tx);
     }
     await replaceJitMappings(company_id, jit_enabled, jit_mappings, tx);

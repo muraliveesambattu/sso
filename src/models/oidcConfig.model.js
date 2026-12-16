@@ -29,6 +29,11 @@ const OidcConfiguration = sequelize.define('OidcConfiguration', {
     type:      DataTypes.TEXT,
     allowNull: true,
   },
+  // Original uploaded .pfx filename — shown in the console edit form.
+  certificate_name: {
+    type:      DataTypes.STRING(255),
+    allowNull: true,
+  },
   scope: {
     type:         DataTypes.STRING(200),
     allowNull:    false,

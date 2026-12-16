@@ -24,8 +24,8 @@ const handleSaveSsoConfig = async (req, res, next) => {
   try {
     const {
       protocol, idp, auth_method, client_secret,
-      certificate, certificate_password, jit_mappings,
-      use_existing_cert, sign_auth, use_existing_signing_cert, signing_certificate, signing_certificate_password,
+      certificate, certificate_password, certificate_name, jit_mappings,
+      use_existing_cert, sign_auth, use_existing_signing_cert, signing_certificate, signing_certificate_password, signing_certificate_name,
     } = req.body;
     const rawStatus = req.body?.existing_sso_status;
     const existing_sso_status = rawStatus ? rawStatus === 'active' : true;
@@ -52,9 +52,9 @@ const handleSaveSsoConfig = async (req, res, next) => {
     const result = await saveSsoConfig({
       protocol, idp, domains, tenant_id, company_id,
       client_id, app_id, auth_method, client_secret, redirect_uri,
-      sso_url, entity_id, acs_url, certificate, certificate_password,
+      sso_url, entity_id, acs_url, certificate, certificate_password, certificate_name,
       sign_auth, use_existing_cert,
-      jit_enabled, jit_mappings, use_existing_signing_cert, signing_certificate, signing_certificate_password, existing_sso_status
+      jit_enabled, jit_mappings, use_existing_signing_cert, signing_certificate, signing_certificate_password, signing_certificate_name, existing_sso_status
     });
 
     // Audit log — who saved the config, from which IP

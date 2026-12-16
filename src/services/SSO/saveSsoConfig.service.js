@@ -251,8 +251,8 @@ const saveSsoConfig = async (payload) => {
   const {
     protocol, idp, domains, tenant_id, company_id,
     client_id, app_id, auth_method, client_secret, redirect_uri,
-    sso_url, entity_id, acs_url, certificate, certificate_password,
-    sign_auth, use_existing_signing_cert, use_existing_cert, signing_certificate, signing_certificate_password,
+    sso_url, entity_id, acs_url, certificate, certificate_password, certificate_name,
+    sign_auth, use_existing_signing_cert, use_existing_cert, signing_certificate, signing_certificate_password, signing_certificate_name,
     jit_enabled, jit_mappings,existing_sso_status
   } = payload;
   logger.debug('saveconfig service file[payload]');
@@ -285,8 +285,8 @@ const saveSsoConfig = async (payload) => {
     // Strip ?appid=... (and any other query) here so the persisted URL carries
     // no query string — the login redirect builder appends its own
     // '?SAMLRequest=...' (a verbatim URL would double the '?' → AADSTS750054).
-    sso_url: stripUrlQuery(sso_url), entity_id, acs_url, certificate,
-    sign_auth: sign_auth || false,sp_private_key_b64,
+    sso_url: stripUrlQuery(sso_url), entity_id, acs_url, certificate, certificate_name,
+    sign_auth: sign_auth || false,sp_private_key_b64, signing_certificate_name,
     private_key_b64: privateKeyB64, client_cert_thumbprint: clientCertThumbprint,
     keep_existing_cert: !!use_existing_cert,
     keep_existing_signing_cert: !!use_existing_signing_cert,

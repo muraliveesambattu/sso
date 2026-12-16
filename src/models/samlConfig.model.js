@@ -39,6 +39,16 @@ const SamlConfiguration = sequelize.define('SamlConfiguration', {
     type: DataTypes.TEXT,
     allowNull: true,
   },
+  // Original uploaded filenames — shown in the console edit form so the admin
+  // sees which cert is stored instead of the browser's "No file chosen".
+  certificate_name: {
+    type: DataTypes.STRING(255),
+    allowNull: true,
+  },
+  signing_certificate_name: {
+    type: DataTypes.STRING(255),
+    allowNull: true,
+  },
 }, {
   tableName: 'saml_configurations',
   timestamps: true,

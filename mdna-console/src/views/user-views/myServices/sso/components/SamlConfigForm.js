@@ -35,6 +35,8 @@ const SamlConfigForm = ({
   hasExistingCert,
   isReplacingSigningCert,
   hasExistingSigningCert,
+  existingCertName,
+  existingSigningCertName,
   onFileChange,
   isTestReady,
   testLoading,
@@ -201,8 +203,10 @@ const SamlConfigForm = ({
         {certFileName ? (
           <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{certFileName}</span>
         ) : hasExistingCert ? (
-          <span style={{ fontSize: 12, color: '#ff4d4f', display: 'block', marginTop: 4 }}>
-            Certificate already configured. Upload a new certificate only if replacement is required.
+          <span style={{ fontSize: 12, color: '#595959', display: 'block', marginTop: 4 }}>
+            {existingCertName
+              ? <>Current: <strong style={{ color: '#1a1a2e' }}>{existingCertName}</strong> — upload a new file only to replace it.</>
+              : 'Certificate already configured. Upload a new certificate only if replacement is required.'}
           </span>
         ) : null}
       </div>
@@ -272,8 +276,10 @@ const SamlConfigForm = ({
               {signingCertFileName ? (
                 <span style={{ marginLeft: 8, fontSize: 13, color: '#1a1a2e' }}>{signingCertFileName}</span>
               ) : hasExistingSigningCert ? (
-                <span style={{ fontSize: 12, color: '#ff4d4f', display: 'block', marginTop: 4 }}>
-                  Signing certificate already configured. Upload a new certificate only if replacement is required.
+                <span style={{ fontSize: 12, color: '#595959', display: 'block', marginTop: 4 }}>
+                  {existingSigningCertName
+                    ? <>Current: <strong style={{ color: '#1a1a2e' }}>{existingSigningCertName}</strong> — upload a new file only to replace it.</>
+                    : 'Signing certificate already configured. Upload a new certificate only if replacement is required.'}
                 </span>
               ) : null}
             </div>
@@ -340,6 +346,8 @@ SamlConfigForm.propTypes = {
   hasExistingCert: PropTypes.bool,
   isReplacingSigningCert: PropTypes.bool,
   hasExistingSigningCert: PropTypes.bool,
+  existingCertName: PropTypes.string,
+  existingSigningCertName: PropTypes.string,
   onSignAuthnChange: PropTypes.func.isRequired,
   onFileChange: PropTypes.func.isRequired,
   isTestReady: PropTypes.bool.isRequired,

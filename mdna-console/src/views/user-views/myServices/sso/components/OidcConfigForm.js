@@ -31,6 +31,7 @@ const OidcConfigForm = ({
   authMethod,
   hasExistingCert,
   isReplacingCert,
+  existingCertName,
   onAuthMethodChange,
   onFileChange,
   isTestReady,
@@ -184,12 +185,14 @@ const OidcConfigForm = ({
                   <span
                     style={{
                       fontSize: 12,
-                      color: '#ff4d4f',
+                      color: '#595959',
                       display: 'block',
                       marginTop: 4,
                     }}
                   >
-                    Certificate already configured. Upload a new certificate only if replacement is required.
+                    {existingCertName
+                      ? <>Current: <strong style={{ color: '#1a1a2e' }}>{existingCertName}</strong> — upload a new file only to replace it.</>
+                      : 'Certificate already configured. Upload a new certificate only if replacement is required.'}
                   </span>
                 ) : null}
               </div>
@@ -255,6 +258,7 @@ OidcConfigForm.propTypes = {
   authMethod: PropTypes.string,
   hasExistingCert: PropTypes.bool,
   isReplacingCert: PropTypes.bool,
+  existingCertName: PropTypes.string,
   onAuthMethodChange: PropTypes.func.isRequired,
   onFileChange: PropTypes.func.isRequired,
   isTestReady: PropTypes.bool.isRequired,

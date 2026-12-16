@@ -73,7 +73,11 @@ const mapApiToSavedConfig = (d) => ({
       ? !!d.saml_config?.has_certificate
       : !!d.oidc_config?.client_cert_thumbprint,
   hasSigningCert: !!d.saml_config?.has_signing_certificate,
-  certNames: {},
+  certNames: {
+    saml_cert: d.saml_config?.certificate_name || '',
+    saml_signing_cert: d.saml_config?.signing_certificate_name || '',
+    certificate: d.oidc_config?.certificate_name || '',
+  },
   client_secret: d.integration.protocol === 'saml' ? d.saml_config?.client_secret : d.oidc_config?.client_secret,
 });
 
@@ -109,9 +113,11 @@ const buildSavePayload = ({
   use_existing_signing_cert: !!values.sign_auth && fileValues.saml_signing_cert === '__existing__',
   sign_auth: values.sign_auth,
   signing_certificate: samlSigningCertB64,
+  signing_certificate_name: fileValues.saml_signing_cert?.name || undefined,
   signing_certificate_password: values.saml_signing_cert_password,
   app_id: values.app_id,
   certificate: protocol === 'saml' ? samlCertB64 : oidcCertB64,
+  certificate_name: (protocol === 'saml' ? fileValues.saml_cert : fileValues.certificate)?.name || undefined,
   certificate_password: values.certificate_password || undefined,
   redirect_uri: values.redirect_uri,
   sso_url: values.sso_url,
@@ -153,6 +159,7 @@ LoadingCard.propTypes = {
 const SsoIntegrationPage = () => {
   const [form] = Form.useForm();
   const [savedConfig, setSavedConfig] = useState(null);
+  const [existingCertNames, setExistingCertNames] = useState({});
   const [originalConfig, setOriginalConfig] = useState(null);
   const [jitEnabled, setJitEnabled] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
@@ -364,6 +371,7 @@ const SsoIntegrationPage = () => {
         ? { certificate: '__existing__' }
         : {}),
     });
+    setExistingCertNames(cfg.certNames || {});
     setIsTestReady(true);
     setTestPassed(false);
     setTestResult(null);
@@ -530,6 +538,7 @@ const SsoIntegrationPage = () => {
               authMethod={authMethod}
               hasExistingCert={fileValues.certificate === '__existing__'}
               isReplacingCert={isReplacingOidcCert}
+              existingCertName={existingCertNames.certificate}
               onAuthMethodChange={handleAuthMethodChangeWithReset}
               onFileChange={handleFileChange}
               isTestReady={isTestReady}
@@ -547,6 +556,8 @@ const SsoIntegrationPage = () => {
               hasExistingSigningCert={fileValues.saml_signing_cert === '__existing__'}
               hasExistingCert={fileValues.saml_cert === '__existing__'}
               isReplacingSigningCert={isReplacingSigningCert}
+              existingCertName={existingCertNames.saml_cert}
+              existingSigningCertName={existingCertNames.saml_signing_cert}
               onSignAuthnChange={setSignAuthn}
               onFileChange={handleFileChange}
               isTestReady={isTestReady}
