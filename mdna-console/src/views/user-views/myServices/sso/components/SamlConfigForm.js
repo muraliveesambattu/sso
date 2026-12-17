@@ -335,6 +335,12 @@ const SamlConfigForm = ({
             />
           </Col>
           <Col span={12}>
+            {/* Match the height of the left column's "Saved certificate"
+                group label so the Certificate Password field label aligns
+                with the Signing Certificate field label in edit mode. */}
+            {hasExistingSigningCert && (
+              <span style={{ ...certGroupLabelStyle, visibility: 'hidden' }} aria-hidden="true">&nbsp;</span>
+            )}
             <Form.Item
               label={
                 <span style={fieldLabel}>
