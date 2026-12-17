@@ -268,6 +268,12 @@ const OidcConfigForm = ({
 
             </Col>
             <Col span={12}>
+              {/* Match the height of the left column's "Saved certificate"
+                  group label so the Certificate Password field label aligns
+                  with the Upload Certificate field label in edit mode. */}
+              {hasExistingCert && (
+                <span style={{ ...certGroupLabelStyle, visibility: 'hidden' }} aria-hidden="true">&nbsp;</span>
+              )}
               <Form.Item
                 label={<span id="certificate-password-label" style={fieldLabel}>Certificate Password{!(hasExistingCert && !isReplacingCert) && <span style={{ color: '#ff4d4f' }}> *</span>}</span>}
                 name="certificate_password"
