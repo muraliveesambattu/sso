@@ -6,6 +6,7 @@ const FRONTEND_URL = defaults.FRONTEND_URL;
 
 const samlCallbackController = async (req, res, next) => {
   try {
+    res.set('Cross-Origin-Opener-Policy', 'unsafe-none');
     const { SAMLResponse, RelayState } = req.body;
     logger.debug('[SAML] Callback received');
     // Input validation

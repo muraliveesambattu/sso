@@ -14,6 +14,7 @@
 
 const admin = require('firebase-admin');
 const { logger } = require('../../config/logger');
+const { maskInput, maskEmail } = require('../../utils/mask.util');
 
 const FIREBASE_CONFIGURED =
   process.env.FIREBASE_PROJECT_ID &&
@@ -97,9 +98,9 @@ const writeUserPermissions = async (companyId, uId, permissions) => {
       .collection('users').doc(String(uId))
       .collection('userPermissions').doc('permissionList')
       .set({ permissions: Array.isArray(permissions) ? permissions : [] });
-    logger.debug(`[FIREBASE] Wrote userPermissions/permissionList | tenant: ${companyId} | uid: ${uId} | count: ${Array.isArray(permissions) ? permissions.length : 0}`);
+    logger.debug(`[FIREBASE] Wrote userPermissions/permissionList | tenant: ${maskInput(companyId)} | uid: ${maskInput(uId)} | count: ${Array.isArray(permissions) ? permissions.length : 0}`);
   } catch (err) {
-    logger.warn(`[FIREBASE] Failed to write userPermissions doc (non-fatal) | tenant: ${companyId} | uid: ${uId} | ${err.message}`);
+    logger.warn(`[FIREBASE] Failed to write userPermissions doc (non-fatal) | tenant: ${maskInput(companyId)} | uid: ${maskInput(uId)} | ${err.message}`);
   }
 };
 
@@ -159,14 +160,14 @@ const getRolePermissionStrings = async (companyId, roleName) => {
       .collection('roleConfig')
       .where('roleName', '==', roleName).limit(1).get();
     if (snap.empty) {
-      logger.info(`[FIREBASE] No roleConfig doc for role "${roleName}" | tenant: ${companyId}`);
+      logger.info(`[FIREBASE] No roleConfig doc for role "${roleName}" | tenant: ${maskInput(companyId)}`);
       return [];
     }
     const perms = transformRolePermissions(snap.docs[0].data()?.permissions || {});
-    logger.info(`[FIREBASE] Derived ${perms.length} permissions from roleConfig | role: ${roleName} | tenant: ${companyId}`);
+    logger.info(`[FIREBASE] Derived ${perms.length} permissions from roleConfig | role: ${roleName} | tenant: ${maskInput(companyId)}`);
     return perms;
   } catch (err) {
-    logger.warn(`[FIREBASE] roleConfig permission read failed (non-fatal) | role: ${roleName} | tenant: ${companyId} | ${err.message}`);
+    logger.warn(`[FIREBASE] roleConfig permission read failed (non-fatal) | role: ${roleName} | tenant: ${maskInput(companyId)} | ${err.message}`);
     return [];
   }
 };
@@ -188,20 +189,41 @@ const getTenantFriendlyId = async (companyId) => {
     const snap = await admin.firestore().collection('tenants').doc(String(companyId)).get();
     return snap.exists ? (snap.data()?.friendlyId ?? null) : null;
   } catch (err) {
-    logger.warn(`[FIREBASE] friendlyId lookup failed (non-fatal) | tenant: ${companyId} | ${err.message}`);
+    logger.warn(`[FIREBASE] friendlyId lookup failed (non-fatal) | tenant: ${maskInput(companyId)} | ${err.message}`);
+    return null;
+  }
+};
+
+/**
+ * Reads the tenant owner's RMS `zuid` from the `tenants/{companyId}` doc. RMS maps
+ * this zuid to the company, so it can be used to read the company's roles even
+ * when RMS has no record of the individual SSO user. Best-effort: returns null on
+ * any failure.
+ *
+ * @param {string} companyId  tenant id (Firestore `tenants` doc)
+ * @returns {Promise<string|null>}
+ */
+const getTenantOwnerZuid = async (companyId) => {
+  if ((!FIREBASE_CONFIGURED && !RUNNING_IN_FIREBASE) || !companyId) return null;
+  try {
+    const snap = await admin.firestore().collection('tenants').doc(String(companyId)).get();
+    const zuid = snap.exists ? (snap.data()?.zuid ?? null) : null;
+    return zuid;
+  } catch (err) {
+    logger.warn(`[FIREBASE] tenant owner zuid lookup failed (non-fatal) | tenant: ${maskInput(companyId)} | ${err.message}`);
     return null;
   }
 };
 
 const generateCustomToken = async (zdnaTenantId, claims) => {
   try {
-    logger.debug(`[FIREBASE] Generating custom token | uid (zdnaTenantId): ${zdnaTenantId} | email: ${claims.email} | role: ${claims.role}`);
+    logger.debug(`[FIREBASE] Generating custom token | uid (zdnaTenantId): ${maskInput(zdnaTenantId)} | email: ${maskEmail(claims.email)} | role: ${claims.role}`);
 
     // ── DEV MOCK MODE ─────────────────────────────────────────────────────────
     // Firebase credentials not set and not in Firebase env — return a mock token for testing
     if (!FIREBASE_CONFIGURED && !RUNNING_IN_FIREBASE) {
       const mockToken = `dev-mock-token::${zdnaTenantId}::${claims.email}::${Date.now()}`;
-      logger.warn(`[FIREBASE] DEV MODE: Returning mock token — ${mockToken}`);
+      logger.warn('[FIREBASE] DEV MODE: Returning mock token (value not logged)');
       return mockToken;
     }
 
@@ -224,7 +246,7 @@ const generateCustomToken = async (zdnaTenantId, claims) => {
     // from GET /sso/me.
     let zdnaPermissionsRef;
     if (JSON.stringify(zdnaPermissions).length > 800) {
-      logger.warn(`[FIREBASE] zdnaPermissions too large for token claims — deferring to /sso/me | uid: ${zdnaTenantId}`);
+      logger.warn(`[FIREBASE] zdnaPermissions too large for token claims — deferring to /sso/me | uid: ${maskInput(zdnaTenantId)}`);
       zdnaPermissions    = [];
       zdnaPermissionsRef = 'me';
     }
@@ -254,11 +276,11 @@ const generateCustomToken = async (zdnaTenantId, claims) => {
     };
 
     const customToken = await admin.auth().createCustomToken(zdnaTenantId, additionalClaims);
-    logger.debug(`[FIREBASE] Custom token generated successfully | uid: ${zdnaTenantId}`);
+    logger.debug(`[FIREBASE] Custom token generated successfully | uid: ${maskInput(zdnaTenantId)}`);
     return customToken;
 
   } catch (err) {
-    logger.error(`[FIREBASE] ERROR: Failed to generate custom token | uid: ${zdnaTenantId} | ${err.message}`);
+    logger.error(`[FIREBASE] ERROR: Failed to generate custom token | uid: ${maskInput(zdnaTenantId)} | ${err.message}`);
     const error = new Error(`Firebase custom token generation failed: ${err.message}`);
     error.statusCode = 500;
     error.code = 'FIREBASE_TOKEN_FAILED';
@@ -284,4 +306,4 @@ const verifyIdToken = async (idToken) => {
   return admin.auth().verifyIdToken(idToken);
 };
 
-module.exports = { generateCustomToken, verifyIdToken, writeUserPermissions, getRolePermissionStrings, transformRolePermissions, getTenantFriendlyId };
+module.exports = { generateCustomToken, verifyIdToken, writeUserPermissions, getRolePermissionStrings, transformRolePermissions, getTenantFriendlyId, getTenantOwnerZuid };

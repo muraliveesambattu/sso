@@ -14,6 +14,10 @@
  *
  * On the token path, `req.user` is set to:
  *   { uid, email, companyId, roles: [...], permissions: [...] }
+ * and `req.targetCompanyId` is pinned to the caller's own company. Handlers
+ * MUST read `req.targetCompanyId` (falling back to req.body.company_id only for
+ * the admin-key service path) so the guard and the handler can never resolve a
+ * different company_id — the source-mismatch that allowed cross-tenant writes.
  */
 
 const { logger } = require('../config/logger');
@@ -119,13 +123,43 @@ const requireAdminKeyOrPermission = (permission) => async (req, res, next) => {
       throw authError(`This action requires the '${permission}' permission`, 403, 'INSUFFICIENT_PERMISSIONS');
     }
 
+    // Fail CLOSED: a Bearer caller whose company can't be resolved cannot be
+    // tenant-scoped, so deny — never skip the check (previously the scope check
+    // was bypassed when companyId was empty, i.e. fail-OPEN).
+    if (!user.companyId) {
+      logger.warn('Caller company unresolved', {
+        action: 'user_auth_no_company', uid: user.uid, path: req.path,
+      });
+      throw authError('Your account is not associated with an organisation', 403, 'COMPANY_UNRESOLVED');
+    }
+
+    // Defence in depth: reject a request that carries DIFFERENT company_id values
+    // in query and body. This closes the source-mismatch gap where the guard
+    // read one source (query) and a handler read another (body).
+    const queryCompanyId = req.query?.company_id;
+    const bodyCompanyId  = req.body?.company_id;
+    if (queryCompanyId && bodyCompanyId && queryCompanyId !== bodyCompanyId) {
+      logger.warn('Conflicting company_id in request', {
+        action: 'user_auth_company_conflict', uid: user.uid, query: queryCompanyId, body: bodyCompanyId, path: req.path,
+      });
+      throw authError('Conflicting company_id values in request', 400, 'COMPANY_ID_CONFLICT');
+    }
+
+    // Any explicitly targeted company must be the caller's own.
     const targetCompanyId = extractTargetCompanyId(req);
-    if (targetCompanyId && user.companyId && targetCompanyId !== user.companyId) {
+    if (targetCompanyId && targetCompanyId !== user.companyId) {
       logger.warn('Cross-company access blocked', {
         action: 'user_auth_scope_violation', uid: user.uid, target: targetCompanyId, own: user.companyId, path: req.path,
       });
       throw authError('You may only manage your own organisation', 403, 'COMPANY_SCOPE_VIOLATION');
     }
+
+    // Canonical target for handlers: a Bearer caller is PINNED to their own
+    // company whatever params/query/body carry. Admin-key callers never reach
+    // here (they returned via requireAdminKey), so for them req.targetCompanyId
+    // stays undefined and handlers fall back to req.body.company_id — preserving
+    // any-company service access.
+    req.targetCompanyId = user.companyId;
 
     req.user = user;
     logger.info('User authenticated', { action: 'user_auth_ok', uid: user.uid, path: req.path });

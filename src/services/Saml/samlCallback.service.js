@@ -121,8 +121,9 @@ const summariseSamlClaims = (attrs) => {
 
 const samlTestError = (message, code) => Object.assign(new Error(message), { code });
 
-// Runs the same checks as a real login, against the config the admin is testing.
-// The outcome (pass or fail) is parked on the stored entry for the result endpoint;
+// Test Connection: runs the same checks as a real login, against the unsaved config the
+// admin is testing (certificate and sso_url kept server-side on the stored entry).
+// The outcome (pass or fail) is parked on the entry for the result endpoint;
 // nothing here throws to the ACS controller.
 const processSamlTestCallback = (xml, authnRequestId, storedSession) => {
   const { test } = storedSession;
@@ -146,9 +147,9 @@ const processSamlTestCallback = (xml, authnRequestId, storedSession) => {
 
     const attrs = extractAllAttributes(assertion);
     if (!attrs || typeof attrs !== 'object') throw samlTestError('Failed to extract SAML attributes', 'ATTR_EXTRACTION_FAILED');
+
     const email = attrs['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress']
       || attrs.emailaddress || attrs.email || attrs.nameId?.value || null;
-
     test.result = { success: true, email, claims: summariseSamlClaims(attrs) };
   } catch (err) {
     logger.info('[SAML_TEST_CALLBACK_FAILED]', { code: err.code, error: err.message });

@@ -6,7 +6,7 @@ const { logger } = require("../../config/logger");
 const { isEnabled } = require("../featureFlag.service");
 const { SAML_CLAIMS } = require('../../config/constants');
 const admin = require("firebase-admin");
-const { maskInput } = require("../../utils/shared/maskId.util");
+const { maskInput } = require('../../utils/shared/maskId.util');
 const {
   getSsoIntegrationByCompanyId,
   getJitMappings,
@@ -20,16 +20,6 @@ const toGroupArray = (value) => {
   if (Array.isArray(value)) return value;
   return value ? [value] : [];
 };
-
-// Email exactly as the IdP sent it — lookup fallback for Firestore users
-// stored with mixed case.
-const rawEmail = (claims) =>
-  claims?.emailaddress ||
-  claims?.email ||
-  claims?.[SAML_CLAIMS.EMAIL] ||
-  claims?.preferred_username ||
-  claims?.upn ||
-  null;
 
 const extractIdentity = (claims, protocol) => {
   if (protocol === "saml") {
@@ -55,7 +45,7 @@ const extractIdentity = (claims, protocol) => {
       email,
       oid: a.objectidentifier || a[SAML_CLAIMS.OID] || null,
       displayName: a.name || a.displayname || a.givenname || null,
-      groups: toGroupArray(a.groups || a[SAML_CLAIMS.GROUPS]),
+      groups: toGroupArray(a.groups),
       department: a.department || a[SAML_CLAIMS.DEPARTMENT] || null,
       jobTitle: a.jobtitle || a.jobTitle || a[SAML_CLAIMS.JOB_TITLE] || null,
       appRoles: toGroupArray(a.role || a.roles || a[SAML_CLAIMS.ROLE]),
@@ -233,7 +223,7 @@ const resolveUser = async (companyId, claims, protocol) => {
     throw err;
   }
 
-  // ── JIT ENABLED ──────────────────────────────────────────────────────────
+  // ── JIT ENABLED ────────────────────────────────────────────────────────────
   if (jitEnabled) {
     const roles = await resolveRoles(companyId, identity);
     if (roles.length === 0) {
@@ -275,38 +265,20 @@ const resolveUser = async (companyId, claims, protocol) => {
     return { user, roles, action };
   }
 
-  // ── JIT DISABLED (non-JIT) ───────────────────────────────────────────────
+  // ── JIT DISABLED (non-JIT) ─────────────────────────────────────────────────
   logger.debug("[NON-JIT] Starting user resolution", {
     companyIdMasked: maskInput(String(companyId)),
     protocol,
   });
 
-  const usersRef = admin
+  const snapshot = await admin
     .firestore()
     .collection("tenants")
     .doc(companyId)
-    .collection("users");
-  let snapshot;
-  try {
-    snapshot = await usersRef
-      .where("email", "==", identity.email)
-      .limit(1)
-      .get();
-    const original = rawEmail(claims);
-    if (snapshot.empty && original && original !== identity.email) {
-      snapshot = await usersRef.where("email", "==", original).limit(1).get();
-    }
-  } catch (fsErr) {
-    logger.error("[NON-JIT] Firestore user lookup failed", {
-      companyIdMasked: maskInput(String(companyId)),
-      protocol,
-      error: fsErr.message,
-    });
-    const err = new Error("User lookup temporarily unavailable. Please try again.");
-    err.statusCode = 503;
-    err.code = "FIRESTORE_UNAVAILABLE";
-    throw err;
-  }
+    .collection("users")
+    .where("email", "==", identity.email)
+    .limit(1)
+    .get();
 
   logger.debug("[NON-JIT] Firestore user lookup result", {
     companyIdMasked: maskInput(String(companyId)),

@@ -10,8 +10,9 @@
  *   DELETE /sso/users/:user_id  → remove a provisioned user
  *
  * Company scoping: X-Admin-API-Key callers may act on any company;
- * Bearer-token callers are limited to their own (middleware checks the
- * request's company_id, and handlers re-check against the target row).
+ * Bearer-token callers are PINNED to their own by the middleware
+ * (req.targetCompanyId) — handlers use that, never req.body.company_id — and
+ * handlers also re-check against the target row.
  */
 
 const crypto = require('node:crypto');
@@ -78,7 +79,9 @@ const handleGetMe = async (req, res, next) => {
 // GET /sso/users?company_id=…
 const handleListUsers = async (req, res, next) => {
   try {
-    const company_id = req.query.company_id || req.user?.companyId;
+    // Bearer callers are pinned to their own company (req.targetCompanyId);
+    // admin-key callers name the company in the query.
+    const company_id = req.targetCompanyId ?? req.query.company_id;
     if (!company_id) {
       return res.status(400).json({
         success: false,
@@ -97,7 +100,10 @@ const handleListUsers = async (req, res, next) => {
 // the non-JIT login path matches by email and backfills the real oid.
 const handleCreateUser = async (req, res, next) => {
   try {
-    const { company_id, email, roles, display_name, oid } = req.body;
+    const { email, roles, display_name, oid } = req.body;
+    // Bearer callers are pinned to their own company (req.targetCompanyId);
+    // admin-key callers may name any company in the body.
+    const company_id = req.targetCompanyId ?? req.body.company_id;
 
     if (!company_id || !email) {
       throw httpError('company_id and email are required', 400, 'MISSING_REQUIRED_FIELDS');

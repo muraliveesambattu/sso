@@ -15,6 +15,7 @@
  */
 
 const { createLogger, format, transports } = require('winston');
+const { maskEmail } = require('../utils/mask.util');
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const LOG_LEVEL = process.env.LOG_LEVEL || (IS_PROD ? 'info' : 'debug');
@@ -40,13 +41,6 @@ const maskPii = format((info) => {
     .replaceAll(/[^\s@]+@[^\s@]+/g, '[email]');
   return info;
 });
-
-const maskEmail = (email) => {
-  if (!email || typeof email !== 'string') return email;
-  const [local, domain] = email.split('@');
-  if (!domain) return '***@***';
-  return `${local[0]}***@${domain}`;
-};
 
 // ── GCP Cloud Logging compatible format ──────────────────────────────────────
 const gcpFormat = format.combine(

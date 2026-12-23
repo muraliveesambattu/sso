@@ -38,7 +38,10 @@ const handleSaveSsoConfig = async (req, res, next) => {
     const sso_url = trimStr(req.body.sso_url);
     const entity_id = trimStr(req.body.entity_id);   // SAML — SP entity / identifier
     const acs_url = trimStr(req.body.acs_url);      // SAML — assertion consumer service URL
-    const company_id = trimStr(req.body.company_id);   // configuring admin's tenant id (sole owner key
+    // Bearer callers are pinned to their own company (req.targetCompanyId);
+    // admin-key callers name the company in the body. Never trust req.body
+    // directly for a token caller — that is the cross-tenant source-mismatch.
+    const company_id = req.targetCompanyId ?? trimStr(req.body.company_id);   // configuring admin's tenant id (sole owner key)
     // An Entra tenant may only be claimed by one organisation — reject if a
     // DIFFERENT org already registered it. The same org re-saving/editing its
     // own config (including changing its domains) is not a conflict. The owner

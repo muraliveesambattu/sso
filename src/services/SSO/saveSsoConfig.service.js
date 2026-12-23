@@ -1,5 +1,6 @@
 const { logger } = require('../../config/logger');
 const { extractFromPkcs12 } = require('../../utils/oidc/pkcs12.util');
+const { getDomainConnectorToken, getTenantDomains } = require('../domainConnector.service')
 
 // Validation patterns/allow-lists.
 const ALLOWED_PROTOCOLS = ['oidc', 'saml'];
@@ -22,6 +23,43 @@ const fieldError = (message, code = 'MISSING_REQUIRED_FIELDS') =>
 // validateRequiredFields stays within its cognitive complexity budget (S3776).
 // Order of checks — and therefore which error code a bad payload gets — is
 // unchanged from the inline version.
+
+const validateTenantDomains = async (
+  tenantId,
+  domains,
+) => {
+  const accessToken =
+    await getDomainConnectorToken(tenantId);
+
+  const tenantDomains =
+    await getTenantDomains(accessToken);
+
+  const normalizedTenantDomains =
+    new Set(
+      tenantDomains
+        .map((d) => d.toLowerCase())
+        .filter(Boolean),
+    );
+
+  const invalidDomains =
+    domains.filter(
+      (domain) =>
+        !normalizedTenantDomains.has(
+          String(domain)
+            .trim()
+            .toLowerCase(),
+        ),
+    );
+
+  if (invalidDomains.length > 0) {
+    throw fieldError(
+      `Please enter a valid Domain`,
+      'INVALID_DOMAIN',
+    );
+  }
+};
+
+
 
 const toDomainList = (domains) => {
   if (Array.isArray(domains)) return domains;
@@ -102,27 +140,6 @@ const validateJitMappings = (jit_enabled, jit_mappings) => {
   }
 };
 
-// Every mapping must name a claim, and for role/group a value, that the
-// customer's Entra app actually has — read from Graph via the ZDNA connector
-// (entraClaimsCatalog.service). The console runs the same check live; this
-// keeps direct API calls to the same rule. A server without the connector
-// configured skips the check rather than blocking every save.
-const validateJitClaimsInEntra = async (payload) => {
-  const { jit_enabled, jit_mappings, protocol, tenant_id, client_id, sso_url, entity_id } = payload;
-  if (!jit_enabled || !Array.isArray(jit_mappings)) return;
-  const rows = jit_mappings.filter(m => m.zdna_role && m.mapping_source);
-  if (rows.every(m => String(m.mapping_source).trim().toLowerCase() === 'default')) return;
-
-  // Lazy require — keeps module load free of the outbound HTTPS client.
-  const catalogService = require('./entraClaimsCatalog.service');
-  if (!catalogService.isConnectorConfigured()) {
-    logger.warn('[SAVE-SSO] ZDNA connector not configured — Entra claim check skipped', { action: 'jit_claims_unchecked' });
-    return;
-  }
-  const catalog = await catalogService.getEntraClaimsCatalog({ protocol, tenant_id, client_id, sso_url, entity_id });
-  catalogService.validateMappingsAgainstCatalog(rows, catalog);
-};
-
 // Normalises validated mappings once for BOTH stores: lowercases the source
 // and resolves priority — the frontend's explicit `order` wins when every row
 // has a unique finite order; otherwise array position decides (as before).
@@ -134,7 +151,6 @@ const normalizeJitMappings = (jit_mappings) => {
   return rows.map((m, i) => ({
     ...m,
     mapping_source: String(m.mapping_source).trim().toLowerCase(),
-    mapping_value: typeof m.mapping_value === 'string' ? m.mapping_value.trim() : m.mapping_value,
     priority: useOrder ? Number(m.order) : i + 1,
   }));
 };
@@ -242,10 +258,7 @@ const saveToPostgres = async (company_id, fields) => {
  * @returns {Promise<{ success: boolean, company_id: string, message: string }>}
  * @throws {Error} statusCode:400 — MISSING_PROTOCOL | MISSING_DOMAINS | INVALID_PROTOCOL |
  *                 INVALID_DOMAINS | MISSING_TENANT_ID | INVALID_TENANT_ID | MISSING_SSO_URL |
- *                 INVALID_SSO_URL | INVALID_PKCS12 | NO_PRIVATE_KEY |
- *                 INVALID_CLAIM_NAME | INVALID_CLAIM_VALUE
- * @throws {Error} statusCode:403/404/502 — ENTRA_CONNECTOR_NOT_CONSENTED | ENTRA_APP_NOT_FOUND |
- *                 ENTRA_LOOKUP_FAILED (JIT mappings could not be checked against Entra)
+ *                 INVALID_SSO_URL | INVALID_PKCS12 | NO_PRIVATE_KEY
  */
 const saveSsoConfig = async (payload) => {
   const {
@@ -253,15 +266,19 @@ const saveSsoConfig = async (payload) => {
     client_id, app_id, auth_method, client_secret, redirect_uri,
     sso_url, entity_id, acs_url, certificate, certificate_password, certificate_name,
     sign_auth, use_existing_signing_cert, use_existing_cert, signing_certificate, signing_certificate_password, signing_certificate_name,
-    jit_enabled, jit_mappings,existing_sso_status
+    jit_enabled, jit_mappings, existing_sso_status
   } = payload;
   logger.debug('saveconfig service file[payload]');
   validateRequiredFields(payload);
   validateJitMappings(jit_enabled, jit_mappings);
-  await validateJitClaimsInEntra(payload);
   const normalizedJitMappings = normalizeJitMappings(jit_mappings);
 
   const entraTenantId = deriveEntraTenantId(tenant_id, sso_url);
+  await validateTenantDomains(
+    entraTenantId,
+    domains
+  );
+
   const { private_key_b64: privateKeyB64, client_cert_thumbprint: clientCertThumbprint } =
     await extractCert(protocol, auth_method, certificate, certificate_password);
   const {
@@ -286,11 +303,11 @@ const saveSsoConfig = async (payload) => {
     // no query string — the login redirect builder appends its own
     // '?SAMLRequest=...' (a verbatim URL would double the '?' → AADSTS750054).
     sso_url: stripUrlQuery(sso_url), entity_id, acs_url, certificate, certificate_name,
-    sign_auth: sign_auth || false,sp_private_key_b64, signing_certificate_name,
+    sign_auth: sign_auth || false, sp_private_key_b64, signing_certificate_name,
     private_key_b64: privateKeyB64, client_cert_thumbprint: clientCertThumbprint,
     keep_existing_cert: !!use_existing_cert,
     keep_existing_signing_cert: !!use_existing_signing_cert,
-    jit_enabled, jit_mappings: normalizedJitMappings,existing_sso_status
+    jit_enabled, jit_mappings: normalizedJitMappings, existing_sso_status
   };
 
   const savedCompanyId = await saveToPostgres(company_id, fields);
@@ -298,7 +315,7 @@ const saveSsoConfig = async (payload) => {
   return {
     success: true,
     company_id: savedCompanyId,
-    message: 'SSO configuration saved and activated successfully',
+    message: existing_sso_status == false ? 'SSO configuration saved successfully':'SSO configuration saved and activated successfully',
   };
 };
 

@@ -1,4 +1,4 @@
-FROM node:22-slim
+FROM node:22.23.4-slim
 
 # openssl CLI — pkcs12.util.js spawns it for .pfx bundles (cert auth).
 RUN apt-get update \

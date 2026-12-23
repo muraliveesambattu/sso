@@ -5,9 +5,6 @@ const tcStore = require('../utils/shared/testConnectionStore');
 const { getOidcConfig, getSamlConfig } = require('../services/db/postgresSSO.service');
 const { decrypt } = require('../utils/crypto.util');
 
-const ALLOWED_PROTOCOLS = new Set(['oidc', 'saml']);
-const ALLOWED_AUTH_METHODS = new Set(['none', 'client_secret_post', 'private_key_jwt', 'certificate']);
-
 // Trim identifier fields so a stray copy-paste space can't corrupt the
 // Microsoft assertion (aud/iss), issuer validation, or domain lookups.
 const trimStr = (v) => (typeof v === 'string' ? v.trim() : v);
@@ -69,12 +66,6 @@ const handleTestConnection = async (req, res, next) => {
     const domains = trimStr(firstDomain(req.body.domains))?.toLowerCase();
 
     if (!protocol) return res.status(400).json({ success: false, message: 'protocol is required' });
-    if (!ALLOWED_PROTOCOLS.has(protocol)) {
-      return res.status(400).json({ success: false, message: `protocol must be one of: ${[...ALLOWED_PROTOCOLS].join(', ')}` });
-    }
-    if (auth_method && !ALLOWED_AUTH_METHODS.has(auth_method)) {
-      return res.status(400).json({ success: false, message: `auth_method must be one of: ${[...ALLOWED_AUTH_METHODS].join(', ')}` });
-    }
     // OIDC always needs tenant_id (used to build the Microsoft token/authorize URLs).
     // SAML uses sso_url instead; tenant_id is only a fallback when sso_url is absent.
     if (!certificate && use_existing_cert && company_id) {
@@ -92,15 +83,7 @@ const handleTestConnection = async (req, res, next) => {
 
     logger.info('Test connection request', { action: 'test_connection', protocol, auth_method, ip: req.ip });
 
-    let result;
-    try {
-      result = await testConnection({ protocol, auth_method, tenant_id, client_id, client_secret,
-        certificate, certificate_password, sso_url, redirect_uri, scope, domains, company_id, use_existing_cert,
-        sign_authn_request, signing_certificate, signing_certificate_password, use_existing_signing_cert });
-    } catch (svcErr) {
-      logger.error('Test connection service error', { action: 'test_connection_error', error: svcErr.message });
-      return next(svcErr);
-    }
+    const result = await testConnection({ protocol, auth_method, tenant_id, client_id, client_secret, certificate, certificate_password, sso_url, redirect_uri, scope, domains, company_id, use_existing_cert, sign_authn_request, signing_certificate, signing_certificate_password, use_existing_signing_cert });
 
     // For OIDC — store internal config in tcStore keyed by sessionRef.
     // Popup will send sessionRef back in callback so we can retrieve it.

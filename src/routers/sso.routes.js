@@ -16,10 +16,10 @@ const {
   handleCreateUser, handleUpdateUser, handleDeleteUser,
 } = require('../controllers/ssoUsers.controller');
 const { getFlags, updateFlag }  = require('../controllers/featureFlag.controller');
-const { handleGetEntraClaims, handleGetConsentUrl, handleConnectorCallback } = require('../controllers/entraConnector.controller');
 const { domainCheckLimiter, samlCallbackLimiter } = require('../middlewares/rateLimiter');
 const { requireAdminKey } = require('../middlewares/adminAuth.middleware');
 const { requireAdminKeyOrPermission, requireUser } = require('../middlewares/userAuth.middleware');
+const { handleGetDomainConsentUrl, handleDomainConsentStatus } = require('../controllers/domainConnector.controller');
 
 // Admin endpoints accept either X-Admin-API-Key (service path, any company) or
 // a Firebase ID token whose resolved permissions (RMS → Firestore roleConfig)
@@ -52,7 +52,7 @@ router.post('/test-connection', requireAdminKeyOrPermission('my_services:editabl
 // after the Azure popup returns. No admin key — single-use sessionRef is the credential.
 router.post('/test-connection/oidc/callback', oidcTestCallbackController);
 
-// SAML test popup: parent window posts { sessionRef } after the popup closes.
+// SAML test popup: parent window posts { sessionRef } once the popup signals "done".
 // No admin key — single-use sessionRef is the credential (same model as the OIDC callback).
 router.post('/test-connection/saml/result', handleSamlTestResult);
 
@@ -75,17 +75,21 @@ router.delete('/sso/config/:company_id', requireAdminKeyOrPermission('my_service
 // Claim names, app roles and assigned groups of the customer's SSO app, read
 // from Microsoft Graph with the ZDNA connector app. Feeds the live checks on
 // role mappings. Protected: admin key or editable access to My Services
-router.post('/sso/entra-claims', requireAdminKeyOrPermission('my_services:editable'), handleGetEntraClaims);
+
 
 // Admin consent link for the ZDNA connector app in the customer's tenant
-router.get('/sso/entra-connector/consent-url', requireAdminKeyOrPermission('my_services:editable'), handleGetConsentUrl);
+
 
 // Entra returns here after the consent screen; answers with a plain "you can close this window" page
-router.get('/entra-connector/callback', handleConnectorCallback);
+
 
 // Domain check — entry point for both SAML and OIDC flows
 // Rate limited to 10 req/IP/min to prevent domain enumeration
 router.post('/domain-check', domainCheckLimiter, domainCheck);
+
+// Domain connector: admin-consent link and consent status / verified domains for a tenant
+router.get('/domain-consent-url', handleGetDomainConsentUrl);
+router.get('/domain-consent-status', handleDomainConsentStatus);
 
 // SAML ACS (Assertion Consumer Service) callback from Microsoft Entra
 router.post('/callback', samlCallbackLimiter, samlCallbackController);

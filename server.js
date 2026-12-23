@@ -67,8 +67,12 @@ app.use(requestLogger);
 app.use(globalLimiter);
 
 // ── Body Parsers — 50kb limit prevents large payload / DoS attacks ───────────
-app.use(express.json({ limit: '50kb' }));
-app.use(express.urlencoded({ extended: false, limit: '50kb' }));
+// inflate: false rejects compressed request bodies (415). body-parser 2.x would
+// otherwise decode `Content-Encoding: br` via Node's Brotli decoder
+// (CVE-2026-111497) on unauthenticated requests. Browser SAML/OIDC form posts
+// are never compressed.
+app.use(express.json({ limit: '50kb', inflate: false }));
+app.use(express.urlencoded({ extended: false, limit: '50kb', inflate: false }));
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 // Allowed browser origins come from env, not code:

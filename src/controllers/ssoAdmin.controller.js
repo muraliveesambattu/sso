@@ -13,8 +13,8 @@
 
 const ssoDataService = require('../services/db/ssoDataService');
 const { logger }     = require('../config/logger');
+const { maskInput }  = require('../utils/shared/maskId.util');
 const { validateSsoConfiguration } = require('../services/SSO/testConnection.service');
-const { maskInput } = require('../utils/shared/maskId.util');
 
 // GET /sso/config?company_id=xxx  or  /sso/config?domain=zebra.com
 const handleGetSsoConfig = async (req, res, next) => {
